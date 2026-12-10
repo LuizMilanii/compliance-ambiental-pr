@@ -216,7 +216,7 @@ async def consultar_car(cod_car: str):
 
     try:
         for nome_uc, grupo_uc, esfera_uc, geojson_uc in con.execute(query_ucs).fetchall():
-            geom_u = shape(json.loads(geojson_uc)).buffer(0)
+            geom_u = make_valid(shape(json.loads(geojson_uc)))
             if car_geom.intersects(geom_u):
                 inter_u = car_geom.intersection(geom_u)
                 if not inter_u.is_empty:
