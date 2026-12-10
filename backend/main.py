@@ -20,9 +20,8 @@ app.add_middleware(
 )
 
 # Conexão DuckDB otimizada para contêineres de 512MB RAM
-con = duckdb.connect(database=":memory:")
-con.execute("INSTALL spatial; LOAD spatial;")
-con.execute("INSTALL httpfs; LOAD httpfs;")
+con.execute("SET max_memory = '380MB';")
+con.execute("SET enable_http_metadata_cache = false;")
 con.execute("SET max_memory = '380MB';")
 con.execute("SET enable_http_metadata_cache = true;")
 
