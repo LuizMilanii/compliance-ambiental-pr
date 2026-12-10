@@ -199,9 +199,9 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-    # 4. Consulta Unidades de Conservação (Federais e Estaduais)
+# 4. Consulta Unidades de Conservação (Federais e Estaduais)
     query_ucs = f"""
-        SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_GeomFromWKB(geom))
+        SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_Force2D(ST_GeomFromWKB(geom)))
         FROM read_parquet('{URL_UCS_PARQUET}')
         WHERE xmax >= {minx} AND xmin <= {maxx}
           AND ymax >= {miny} AND ymin <= {maxy};
@@ -215,50 +215,56 @@ async def consultar_car(cod_car: str):
     tem_uc_protecao_integral = False
 
     try:
-        for nome_uc, grupo_uc, esfera_uc, geojson_uc in con.execute(query_ucs).fetchall():
-            geom_u = make_valid(shape(json.loads(geojson_uc)))
-            if car_geom.intersects(geom_u):
-                inter_u = car_geom.intersection(geom_u)
-                if not inter_u.is_empty:
-                    if inter_u.geom_type == "GeometryCollection":
-                        polys = [g for g in inter_u.geoms if g.geom_type in ["Polygon", "MultiPolygon"]]
-                        inter_u = unary_union(polys) if polys else None
+        rows_ucs = con.execute(query_ucs).fetchall()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Erro ao ler base de UCs: {str(e)}")
 
-                    if inter_u and not inter_u.is_empty:
-                        area_uc_ha = calcular_area_ha(inter_u)
-                        if area_uc_ha > 0.0001:
-                            nome_limpo = str(nome_uc).strip()
-                            esfera_norm = classificar_esfera_uc(str(esfera_uc), nome_limpo)
-                            grupo_label, eh_pi = classificar_grupo_uc(str(grupo_uc), nome_limpo)
-                            if eh_pi:
-                                tem_uc_protecao_integral = True
+    for nome_uc, grupo_uc, esfera_uc, geojson_uc in rows_ucs:
+        if not geojson_uc:
+            continue
+        geom_u = make_valid(shape(json.loads(geojson_uc)))
+        if car_geom.intersects(geom_u):
+            inter_u = car_geom.intersection(geom_u)
+            if not inter_u.is_empty:
+                if inter_u.geom_type == "GeometryCollection":
+                    polys = [g for g in inter_u.geoms if g.geom_type in ["Polygon", "MultiPolygon"]]
+                    inter_u = unary_union(polys) if polys else None
 
-                            item_uc = {
+                if inter_u and not inter_u.is_empty:
+                    area_uc_ha = calcular_area_ha(inter_u)
+                    if area_uc_ha > 0.0001:
+                        nome_limpo = str(nome_uc).strip()
+                        esfera_norm = classificar_esfera_uc(str(esfera_uc), nome_limpo)
+                        grupo_label, eh_pi = classificar_grupo_uc(str(grupo_uc), nome_limpo)
+                        if eh_pi:
+                            tem_uc_protecao_integral = True
+
+                        item_uc = {
+                            "nome": nome_limpo,
+                            "grupo": grupo_label,
+                            "esfera": esfera_norm,
+                            "area_sobreposta_ha": area_uc_ha,
+                            "protecao_integral": eh_pi
+                        }
+
+                        if esfera_norm == "Estadual":
+                            ucs_estaduais.append(item_uc)
+                            ucs_geoms_est.append(inter_u)
+                        else:
+                            ucs_federais.append(item_uc)
+                            ucs_geoms_fed.append(inter_u)
+
+                        ucs_features_mapa.append({
+                            "type": "Feature",
+                            "geometry": mapping(inter_u),
+                            "properties": {
                                 "nome": nome_limpo,
                                 "grupo": grupo_label,
                                 "esfera": esfera_norm,
-                                "area_sobreposta_ha": area_uc_ha,
+                                "area_ha": area_uc_ha,
                                 "protecao_integral": eh_pi
                             }
-
-                            if esfera_norm == "Estadual":
-                                ucs_estaduais.append(item_uc)
-                                ucs_geoms_est.append(inter_u)
-                            else:
-                                ucs_federais.append(item_uc)
-                                ucs_geoms_fed.append(inter_u)
-
-                            ucs_features_mapa.append({
-                                "type": "Feature",
-                                "geometry": mapping(inter_u),
-                                "properties": {
-                                    "nome": nome_limpo,
-                                    "grupo": grupo_label,
-                                    "esfera": esfera_norm,
-                                    "area_ha": area_uc_ha,
-                                    "protecao_integral": eh_pi
-                                }
-                            })
+                        })
     except Exception as e:
         print(f"Aviso UCs: {str(e)}")
 
