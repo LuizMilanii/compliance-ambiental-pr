@@ -123,7 +123,7 @@
         padding: 14px 16px; margin-bottom: 18px; font-size: 13px; color: #334155; border-radius: 0 8px 8px 0;
       }
 
-      .checks-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; font-size: 13px; }
+      .checks-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 18px; font-size: 13px; }
       @media (max-width: 768px) { .checks-grid { grid-template-columns: 1fr; } }
 
       .check-card { padding: 12px 14px; border-radius: 8px; border: 1px solid #e2e8f0; background: #f8fafc; }
@@ -142,7 +142,8 @@
 
       .box-legenda { width: 13px; height: 13px; display: inline-block; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
       .box-car { border: 2px solid #004851; background: rgba(0, 72, 81, 0.15); }
-      .box-uc { border: 2px dashed #10b981; background: rgba(16, 185, 129, 0.25); }
+      .box-uc-fed { border: 2px dashed #047857; background: rgba(16, 185, 129, 0.28); }
+      .box-uc-est { border: 2px dashed #4f46e5; background: rgba(99, 102, 241, 0.28); }
       .box-embargo { border: 1px solid #780016; background: #dc3545; }
       .box-prodes-pos { border: 1px solid #7f1d1d; background: #dc2626; }
       .box-prodes-pre { border: 1px solid #b35300; background: #f37021; }
@@ -170,7 +171,7 @@
             <h1>Consulta Prodes & UCs - Crédito Direcionado Horizonte</h1>
           </div>
         </div>
-        <div class="header-badge">PRODES ≥ 2004 • UCs • IBAMA</div>
+        <div class="header-badge">PRODES ≥ 2004 • UCs Fed/Est • IBAMA</div>
       </div>
 
       <p class="subtitle no-print">
@@ -216,16 +217,20 @@
 
         <div class="checks-grid">
           <div class="check-card" id="cardIbama">
-            <b>Embargos (IBAMA - MCR 2-9-2):</b><br>
+            <b>Embargos Federais (IBAMA - MCR 2-9-2):</b><br>
             <span id="detalheIbama"></span>
-          </div>
-          <div class="check-card" id="cardUc">
-            <b>Unidades de Conservação (MCR 2-9-4):</b><br>
-            <span id="detalheUc"></span>
           </div>
           <div class="check-card" id="cardProdes">
             <b>PRODES INPE (≥ 2004 - MCR 2-9-17):</b><br>
             <span id="detalheProdes"></span>
+          </div>
+          <div class="check-card" id="cardUcFed">
+            <b>Unidades de Conservação Federais (ICMBio):</b><br>
+            <span id="detalheUcFed"></span>
+          </div>
+          <div class="check-card" id="cardUcEst">
+            <b>Unidades de Conservação Estaduais (IAT/PR):</b><br>
+            <span id="detalheUcEst"></span>
           </div>
         </div>
 
@@ -234,7 +239,8 @@
           <div class="legenda-mapa">
             <b>Legenda Cartográfica:</b><br>
             <span class="box-legenda box-car"></span> Perímetro CAR-PR<br>
-            <span class="box-legenda box-uc"></span> Unidade de Conservação<br>
+            <span class="box-legenda box-uc-fed"></span> UC Federal (ICMBio)<br>
+            <span class="box-legenda box-uc-est"></span> UC Estadual (IAT/PR)<br>
             <span class="box-legenda box-embargo"></span> Embargo IBAMA<br>
             <span class="box-legenda box-prodes-pos"></span> PRODES Pós-31/07/2019<br>
             <span class="box-legenda box-prodes-pre"></span> PRODES Histórico (2004-2019)
@@ -248,6 +254,10 @@
     <script>
       const API_URL = "https://api-compliance-pr.onrender.com";
       var map = null, carLayer = null, ucLayer = null, embargoLayer = null, prodesLayer = null;
+
+      function formatarListaUcs(lista) {
+        return lista.map(u => `<b>${u.nome}</b> [${u.grupo} — ${u.area_sobreposta_ha} ha]`).join("<br>");
+      }
 
       async function buscarCAR() {
         var cod = document.getElementById("carInput").value.trim();
@@ -263,7 +273,7 @@
         parecerBox.style.display = "none";
         mapaWrapper.style.display = "none";
         load.style.display = "block";
-        load.innerHTML = "⏳ Consultando bases territoriais (CAR-PR, PRODES, UCs e IBAMA)...";
+        load.innerHTML = "⏳ Consultando bases territoriais (CAR-PR, PRODES, UCs Federais/Estaduais e IBAMA)...";
 
         try {
           const response = await fetch(`${API_URL}/consultar/${encodeURIComponent(cod)}`);
@@ -274,6 +284,7 @@
             const d = res.dados;
             const mcr = d.enquadramento_mcr_17;
             const p = d.parecer_normativo;
+            const uc = d.unidades_conservacao;
             parecerBox.style.display = "block";
 
             document.getElementById("outCar").innerText = d.cod_imovel;
@@ -289,7 +300,6 @@
 
             // Status Conclusivo
             const outStatus = document.getElementById("outStatus");
-            const uc = d.unidades_conservacao;
             if (p.bloqueio_credito) {
               outStatus.className = "status-box status-bloqueio";
             } else if (uc && uc.detectada) {
@@ -306,14 +316,26 @@
               ? `<span class="badge-alert">IMPEDIMENTO</span><br>Sobreposição: <b>${ib.area_sobreposta_ha} ha</b>`
               : `<span class="badge-ok">CONFORME</span><br>Nenhum embargo localizado`;
 
-            // Unidades de Conservação
-            if (uc && uc.detectada) {
-              const nomesUcs = uc.lista.map(u => `${u.nome} (${u.grupo})`).join(", ");
-              document.getElementById("detalheUc").innerHTML = uc.protecao_integral
-                ? `<span class="badge-alert">PROTEÇÃO INTEGRAL</span><br>${nomesUcs} (<b>${uc.area_total_ha} ha</b>)`
-                : `<span class="badge-warn">USO SUSTENTÁVEL</span><br>${nomesUcs} (<b>${uc.area_total_ha} ha</b>)`;
+            // UCs Federais
+            const fed = uc && uc.federais ? uc.federais : { detectada: false, lista: [] };
+            if (fed.detectada) {
+              const temPiFed = fed.lista.some(u => u.protecao_integral);
+              document.getElementById("detalheUcFed").innerHTML =
+                `<span class="${temPiFed ? 'badge-alert' : 'badge-warn'}">${temPiFed ? 'PROTEÇÃO INTEGRAL' : 'USO SUSTENTÁVEL'}</span><br>` +
+                formatarListaUcs(fed.lista);
             } else {
-              document.getElementById("detalheUc").innerHTML = `<span class="badge-ok">CONFORME</span><br>Fora de Unidade de Conservação`;
+              document.getElementById("detalheUcFed").innerHTML = `<span class="badge-ok">CONFORME</span><br>Fora de UC Federal`;
+            }
+
+            // UCs Estaduais
+            const est = uc && uc.estaduais ? uc.estaduais : { detectada: false, lista: [] };
+            if (est.detectada) {
+              const temPiEst = est.lista.some(u => u.protecao_integral);
+              document.getElementById("detalheUcEst").innerHTML =
+                `<span class="${temPiEst ? 'badge-alert' : 'badge-warn'}">${temPiEst ? 'PROTEÇÃO INTEGRAL' : 'USO SUSTENTÁVEL'}</span><br>` +
+                formatarListaUcs(est.lista);
+            } else {
+              document.getElementById("detalheUcEst").innerHTML = `<span class="badge-ok">CONFORME</span><br>Fora de UC Estadual`;
             }
 
             // PRODES
@@ -360,22 +382,33 @@
           style: { color: "#004851", weight: 3, fillOpacity: 0.12 }
         }).addTo(map);
 
-        // 2. Unidades de Conservação (Hover & Click)
+        // 2. Unidades de Conservação (Verde-Esmeralda para Federal, Índigo para Estadual)
         if (featuresUc && featuresUc.length > 0) {
           ucLayer = L.geoJSON(featuresUc, {
-            style: { color: "#059669", weight: 2, dashArray: "6, 4", fillColor: "#10b981", fillOpacity: 0.30 },
+            style: function(feat) {
+              var ehEst = feat.properties && feat.properties.esfera === "Estadual";
+              return {
+                color: ehEst ? "#4f46e5" : "#047857",
+                weight: 2,
+                dashArray: "6, 4",
+                fillColor: ehEst ? "#6366f1" : "#10b981",
+                fillOpacity: 0.32
+              };
+            },
             onEachFeature: function(feat, layer) {
               var p = feat.properties || {};
               var areaTxt = p.area_ha ? p.area_ha.toFixed(2) + " ha" : "";
               layer.bindPopup(`
                 <div style="font-size:12px; line-height:1.6;">
-                  <b style="color:#059669; font-size:13px;">Unidade de Conservação</b><br>
-                  <b>Nome:</b> ${p.nome}<br>
-                  <b>Grupo:</b> ${p.grupo} (${p.esfera})<br>
+                  <b style="color:${p.esfera === 'Estadual' ? '#4f46e5' : '#047857'}; font-size:13px;">
+                    Unidade de Conservação ${p.esfera}
+                  </b><br>
+                  <b>Unidade:</b> ${p.nome}<br>
+                  <b>Grupo:</b> ${p.grupo}<br>
                   <b>Sobreposição:</b> ${areaTxt}
                 </div>
               `);
-              layer.bindTooltip(`UC: ${p.nome} • ${areaTxt}`, {
+              layer.bindTooltip(`UC ${p.esfera}: ${p.nome} • ${areaTxt}`, {
                 sticky: true, direction: "top", className: "badge-hover"
               });
             }
