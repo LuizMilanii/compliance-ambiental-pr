@@ -112,7 +112,7 @@ async def consultar_car(cod_car: str):
     # 1. Busca Indexada no CAR
     placeholders = ", ".join(["?"] * len(variacoes))
     query_car = f"""
-        SELECT cod_imovel, municipio, uf, area_ha, ST_AsGeoJSON(ST_GeomFromWKB(geom)) as geojson
+        SELECT cod_imovel, municipio, uf, area_ha, ST_AsGeoJSON(ST_Force2D(ST_GeomFromWKB(geom))) as geojson
         FROM read_parquet('{URL_CAR_PARQUET}')
         WHERE cod_imovel IN ({placeholders})
            OR UPPER(cod_imovel) IN ({placeholders})
@@ -149,7 +149,7 @@ async def consultar_car(cod_car: str):
 
     # 3. Consulta PRODES Parquet Otimizada por BBOX numérico
     query_prodes = f"""
-        SELECT ano, ST_AsGeoJSON(ST_GeomFromWKB(geom))
+        SELECT ano, ST_AsGeoJSON(ST_Force2D(ST_GeomFromWKB(geom)))
         FROM read_parquet('{URL_PRODES_PARQUET}')
         WHERE xmax >= {minx} AND xmin <= {maxx}
           AND ymax >= {miny} AND ymin <= {maxy};
@@ -199,7 +199,7 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-# 4. Consulta Unidades de Conservação (Federais e Estaduais)
+    # 4. Consulta Unidades de Conservação (Federais e Estaduais com ST_Force2D)
     query_ucs = f"""
         SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_Force2D(ST_GeomFromWKB(geom)))
         FROM read_parquet('{URL_UCS_PARQUET}')
@@ -265,8 +265,6 @@ async def consultar_car(cod_car: str):
                                 "protecao_integral": eh_pi
                             }
                         })
-    except Exception as e:
-        print(f"Aviso UCs: {str(e)}")
 
     # 5. Consulta IBAMA (Embargos)
     wfs_ibama_url = (
