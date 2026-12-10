@@ -9,7 +9,7 @@ from shapely.geometry import shape, mapping
 from shapely.ops import transform, unary_union
 import pyproj
 
-app = FastAPI(title="Consulta Prodes - Crédito Direcionado Horizonte (Cresol)")
+app = FastAPI(title="Consulta Prodes & UCs - Crédito Direcionado Horizonte (Cresol)")
 
 app.add_middleware(
     CORSMiddleware,
@@ -19,21 +19,23 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Conexão DuckDB em memória com suporte espacial e leitura Parquet via HTTP
+# Conexão DuckDB otimizada para contêineres de 512MB RAM
 con = duckdb.connect(database=":memory:")
 con.execute("INSTALL spatial; LOAD spatial;")
 con.execute("INSTALL httpfs; LOAD httpfs;")
+con.execute("SET max_memory = '380MB';")
+con.execute("SET enable_http_metadata_cache = true;")
 
 URL_CAR_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/car_pr.parquet"
 URL_PRODES_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/prodes_pr.parquet"
+URL_UCS_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/ucs_pr.parquet"
 
-# Projeção UTM 22S para cálculo preciso de áreas métricas no Paraná
+# Projeção UTM 22S para cálculo preciso de áreas no Paraná
 proj_wgs84 = pyproj.CRS("EPSG:4326")
 proj_utm_pr = pyproj.CRS("EPSG:31982")
 transformer = pyproj.Transformer.from_crs(proj_wgs84, proj_utm_pr, always_xy=True).transform
 
 def calcular_area_ha(geom):
-    """Calcula a área em hectares convertendo para projeção UTM 22S."""
     try:
         geom_utm = transform(transformer, geom)
         return round(geom_utm.area / 10000.0, 4)
@@ -47,7 +49,8 @@ TABELA_MF_PR = {
     "JAGUARIAIVA": 20.0, "GUARAPUAVA": 24.0, "PRUDENTOPOLIS": 18.0,
     "LONDRINA": 18.0, "MARINGA": 18.0, "CASCAVEL": 18.0, "TOLEDO": 18.0,
     "FOZ DO IGUACU": 16.0, "UMUARAMA": 20.0, "PARANAVAI": 20.0,
-    "CAMPO MOURAO": 18.0, "PATO BRANCO": 18.0, "FRANCISCO BELTRAO": 18.0
+    "CAMPO MOURAO": 18.0, "PATO BRANCO": 18.0, "FRANCISCO BELTRAO": 18.0,
+    "UNIAO DA VITORIA": 18.0
 }
 MF_PADRAO_PR = 18.0
 
@@ -60,26 +63,38 @@ def obter_modulo_fiscal(nome_municipio: str) -> float:
             return v
     return MF_PADRAO_PR
 
+def gerar_variacoes_car(entrada: str):
+    limpo = re.sub(r"[^A-Z0-9]", "", entrada.upper())
+    if not limpo:
+        return []
+    candidatos = [limpo, entrada.strip().upper()]
+    limpo_pr = limpo if limpo.startswith("PR") else "PR" + limpo
+    candidatos.append(limpo_pr)
+    if len(limpo_pr) == 41:
+        candidatos.append(f"{limpo_pr[:2]}-{limpo_pr[2:9]}-{limpo_pr[9:]}")
+    return list(set(candidatos))
+
 @app.get("/")
 def health_check():
-    return {"status": "operacional", "sistema": "Cresol Crédito Direcionado Horizonte"}
+    return {"status": "operacional", "camadas": ["CAR-PR", "PRODES >= 2004", "Unidades de Conservação", "IBAMA"]}
 
 @app.get("/consultar/{cod_car:path}")
 async def consultar_car(cod_car: str):
-    cod_limpo = re.sub(r"[^A-Z0-9]", "", cod_car.upper())
-    if not cod_limpo:
+    variacoes = gerar_variacoes_car(cod_car)
+    if not variacoes:
         raise HTTPException(status_code=400, detail="Código de CAR inválido.")
 
-    # 1. Consulta ao Perímetro do CAR
+    # 1. Busca Indexada no CAR
+    placeholders = ", ".join(["?"] * len(variacoes))
     query_car = f"""
         SELECT cod_imovel, municipio, uf, area_ha, ST_AsGeoJSON(ST_GeomFromWKB(geom)) as geojson
         FROM read_parquet('{URL_CAR_PARQUET}')
-        WHERE regexp_replace(UPPER(cod_imovel), '[^A-Z0-9]', '', 'g') = ?
-           OR regexp_replace(UPPER(cod_imovel), '[^A-Z0-9]', '', 'g') = 'PR' || ?
+        WHERE cod_imovel IN ({placeholders})
+           OR UPPER(cod_imovel) IN ({placeholders})
         LIMIT 1;
     """
     try:
-        res = con.execute(query_car, [cod_limpo, cod_limpo]).fetchone()
+        res = con.execute(query_car, variacoes + [v.upper() for v in variacoes]).fetchone()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erro ao consultar base do CAR: {str(e)}")
 
@@ -87,11 +102,10 @@ async def consultar_car(cod_car: str):
         raise HTTPException(status_code=404, detail="CAR não localizado na base do Paraná.")
 
     cod_imovel, municipio, uf, area_ha, geojson_str = res
-    raw_geom = shape(json.loads(geojson_str))
-    car_geom = raw_geom.buffer(0)
+    car_geom = shape(json.loads(geojson_str)).buffer(0)
     minx, miny, maxx, maxy = car_geom.bounds
 
-    # 2. Enquadramento de Módulos Fiscais (MCR 2-9, Item 17)
+    # 2. Enquadramento MCR 2-9, Item 17
     mf_ha = obter_modulo_fiscal(municipio)
     qtd_mf = round(area_ha / mf_ha, 2)
 
@@ -108,13 +122,12 @@ async def consultar_car(cod_car: str):
         alinea = "Alínea 'c'"
         vigencia = "03 de janeiro de 2028"
 
-    # 3. Consulta ao PRODES Parquet (Filtro >= 2004)
+    # 3. Consulta PRODES Parquet Otimizada por BBOX numérico
     query_prodes = f"""
-        SELECT 
-            ano,
-            ST_AsGeoJSON(ST_GeomFromWKB(geom)) as geojson_desmat
+        SELECT ano, ST_AsGeoJSON(ST_GeomFromWKB(geom))
         FROM read_parquet('{URL_PRODES_PARQUET}')
-        WHERE ST_Intersects(ST_GeomFromWKB(geom), ST_GeomFromText('{car_geom.wkt}'));
+        WHERE xmax >= {minx} AND xmin <= {maxx}
+          AND ymax >= {miny} AND ymin <= {maxy};
     """
 
     prodes_features_mapa = []
@@ -124,17 +137,8 @@ async def consultar_car(cod_car: str):
     anos_pre_2019 = set()
 
     try:
-        linhas_prodes = con.execute(query_prodes).fetchall()
-        for ano_val, geojson_p in linhas_prodes:
-            # Extrai e valida o ano numérico
-            ano_int = None
-            if ano_val is not None:
-                try:
-                    ano_int = int(float(ano_val))
-                except (ValueError, TypeError):
-                    pass
-
-            # REGRA TEMPORAL: Desconsidera eventos anteriores a 2004
+        for ano_val, geojson_p in con.execute(query_prodes).fetchall():
+            ano_int = int(float(ano_val)) if ano_val is not None else None
             if ano_int is not None and ano_int < 2004:
                 continue
 
@@ -147,11 +151,9 @@ async def consultar_car(cod_car: str):
                         inter = unary_union(polys) if polys else None
 
                     if inter and not inter.is_empty:
-                        area_fracao_ha = calcular_area_ha(inter)
-                        if area_fracao_ha > 0.0001:
-                            # Marco MCR 17: supressão após 31/07/2019 (ano >= 2020)
+                        area_fracao = calcular_area_ha(inter)
+                        if area_fracao > 0.0001:
                             eh_pos_2019 = bool(ano_int and ano_int >= 2020)
-
                             if eh_pos_2019:
                                 prodes_pos_2019_geoms.append(inter)
                                 anos_pos_2019.add(ano_int)
@@ -165,27 +167,77 @@ async def consultar_car(cod_car: str):
                                 "geometry": mapping(inter),
                                 "properties": {
                                     "ano": ano_int if ano_int else "2004+",
-                                    "area_ha": area_fracao_ha,
-                                    "pos_2019": eh_pos_2019,
-                                    "rotulo": f"{ano_int or '2004+'} • {area_fracao_ha:.2f} ha"
+                                    "area_ha": area_fracao,
+                                    "pos_2019": eh_pos_2019
                                 }
                             })
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-    # 4. Consulta IBAMA (Embargos)
+    # 4. Consulta Unidades de Conservação Parquet Otimizada por BBOX numérico
+    query_ucs = f"""
+        SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_GeomFromWKB(geom))
+        FROM read_parquet('{URL_UCS_PARQUET}')
+        WHERE xmax >= {minx} AND xmin <= {maxx}
+          AND ymax >= {miny} AND ymin <= {maxy};
+    """
+
+    ucs_features_mapa = []
+    ucs_detalhes = []
+    ucs_geoms_total = []
+    tem_uc_protecao_integral = False
+
+    try:
+        for nome_uc, grupo_uc, esfera_uc, geojson_uc in con.execute(query_ucs).fetchall():
+            geom_u = shape(json.loads(geojson_uc)).buffer(0)
+            if car_geom.intersects(geom_u):
+                inter_u = car_geom.intersection(geom_u)
+                if not inter_u.is_empty:
+                    if inter_u.geom_type == "GeometryCollection":
+                        polys = [g for g in inter_u.geoms if g.geom_type in ["Polygon", "MultiPolygon"]]
+                        inter_u = unary_union(polys) if polys else None
+
+                    if inter_u and not inter_u.is_empty:
+                        area_uc_ha = calcular_area_ha(inter_u)
+                        if area_uc_ha > 0.0001:
+                            ucs_geoms_total.append(inter_u)
+                            eh_pi = "INTEGRAL" in str(grupo_uc).upper() or str(grupo_uc).upper() == "PI"
+                            if eh_pi:
+                                tem_uc_protecao_integral = True
+
+                            ucs_detalhes.append({
+                                "nome": nome_uc,
+                                "grupo": grupo_uc,
+                                "esfera": esfera_uc,
+                                "area_sobreposta_ha": area_uc_ha,
+                                "protecao_integral": eh_pi
+                            })
+                            ucs_features_mapa.append({
+                                "type": "Feature",
+                                "geometry": mapping(inter_u),
+                                "properties": {
+                                    "nome": nome_uc,
+                                    "grupo": grupo_uc,
+                                    "esfera": esfera_uc,
+                                    "area_ha": area_uc_ha,
+                                    "protecao_integral": eh_pi
+                                }
+                            })
+    except Exception as e:
+        print(f"Aviso UCs: {str(e)}")
+
+    # 5. Consulta IBAMA (Embargos)
     wfs_ibama_url = (
         "https://geoserver.ibama.gov.br/geoserver/wfs?"
         "service=WFS&version=1.0.0&request=GetFeature&typeName=ibama:embargos&"
         f"outputFormat=application/json&srsName=EPSG:4326&bbox={minx},{miny},{maxx},{maxy}"
     )
     ibama_intersect_geoms = []
-    async with httpx.AsyncClient(verify=False, timeout=20.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(verify=False, timeout=15.0, follow_redirects=True) as client:
         try:
             resp_ibama = await client.get(wfs_ibama_url)
             if resp_ibama.status_code == 200:
-                data_ib = resp_ibama.json()
-                for feat in data_ib.get("features", []):
+                for feat in resp_ibama.json().get("features", []):
                     geom_e = shape(feat["geometry"]).buffer(0)
                     if car_geom.intersects(geom_e):
                         inter = car_geom.intersection(geom_e)
@@ -194,7 +246,7 @@ async def consultar_car(cod_car: str):
         except Exception:
             pass
 
-    # 5. Consolidação e Deduplicação Espacial
+    # 6. Consolidação de Áreas
     def unificar_geometrias(geoms):
         if not geoms:
             return 0.0, []
@@ -207,38 +259,47 @@ async def consultar_car(cod_car: str):
     area_pos_2019, _ = unificar_geometrias(prodes_pos_2019_geoms)
     area_pre_2019, _ = unificar_geometrias(prodes_pre_2019_geoms)
     area_prodes_total, _ = unificar_geometrias(prodes_pos_2019_geoms + prodes_pre_2019_geoms)
+    area_ucs_total, _ = unificar_geometrias(ucs_geoms_total)
 
-    # 6. Parecer Técnico Conclusivo
+    # 7. Parecer Normativo Consolidado (MCR 2-9)
     tem_embargo = area_ibama > 0.0
     tem_desmat_pos_2019 = area_pos_2019 > 0.0
+    tem_uc = area_ucs_total > 0.0
+
+    bloqueado = tem_embargo or tem_desmat_pos_2019 or tem_uc_protecao_integral
+    motivos = []
 
     if tem_embargo:
-        status_geral = "IMPEDIMENTO IMEDIATO (MCR 2-9, ITEM 2)"
-        descricao_impedimento = (
-            f"O imóvel possui sobreposição de {area_ibama} ha com Embargo Ambiental Federal vigente do IBAMA. "
-            "Pelo MCR 2-9 item 2 e legislação ambiental, veda-se a concessão de crédito rural sobre a área embargada."
+        motivos.append(f"Embargo Federal IBAMA vigente ({area_ibama} ha) — vedação imediata pelo MCR 2-9, item 2.")
+    if tem_uc_protecao_integral:
+        nomes_pi = ", ".join([u["nome"] for u in ucs_detalhes if u["protecao_integral"]])
+        motivos.append(f"Sobreposição com Unidade de Conservação de Proteção Integral ({nomes_pi} - {area_ucs_total} ha) — restrição pelo MCR 2-9, item 4.")
+    elif tem_uc:
+        nomes_us = ", ".join([u["nome"] for u in ucs_detalhes])
+        motivos.append(f"Atenção: Imóvel inserido em UC de Uso Sustentável ({nomes_us} - {area_ucs_total} ha). Exige observância ao Plano de Manejo (MCR 2-9, item 4).")
+    if tem_desmat_pos_2019:
+        motivos.append(
+            f"Supressão PRODES pós-31/07/2019 ({area_pos_2019} ha, anos: {sorted(list(anos_pos_2019))}). "
+            f"Imóvel de {qtd_mf} MF ({porte}): impedimento obrigatório a partir de {vigencia} (Res. CMN 5.303 / MCR 2-9, item 17, {alinea})."
         )
-    elif tem_desmat_pos_2019:
-        status_geral = f"IMPEDIMENTO VINCULADO AO MCR 2-9, ITEM 17 ({alinea.upper()})"
-        descricao_impedimento = (
-            f"Detectada supressão de vegetação nativa no PRODES a partir do marco legal de 31/07/2019, "
-            f"totalizando {area_pos_2019} ha (anos: {sorted(list(anos_pos_2019))}). "
-            f"Com {area_ha} ha ({qtd_mf} Módulos Fiscais em {municipio}), o imóvel rural enquadra-se como "
-            f"'{porte}'. Conforme a Resolução CMN nº 5.303 (MCR 2-9, item 17, {alinea}), "
-            f"a exigência de vedação ao crédito agropecuário entra em vigor a partir de {vigencia}."
-        )
+
+    if bloqueado:
+        status_geral = "IMPEDIMENTO / RESTRIÇÃO SOCIOAMBIENTAL (MCR 2-9)"
+        descricao_impedimento = " ".join(motivos)
+    elif tem_uc:
+        status_geral = "CONFORME COM RESSALVA — UC DE USO SUSTENTÁVEL (MCR 2-9)"
+        descricao_impedimento = " ".join(motivos)
     else:
         status_geral = "IMÓVEL CONFORME (MCR 2-9)"
         if area_pre_2019 > 0.0:
             descricao_impedimento = (
-                f"Imóvel em conformidade para liberação de crédito rural. O desmatamento mapeado ({area_pre_2019} ha, "
-                f"anos: {sorted(list(anos_pre_2019))}) ocorreu no intervalo entre 2004 e 31/07/2019, "
-                "não incidindo a restrição impeditiva do item 17 do MCR 2-9."
+                f"Imóvel apto para crédito rural. O desmatamento mapeado ({area_pre_2019} ha, anos: {sorted(list(anos_pre_2019))}) "
+                "ocorreu entre 2004 e 31/07/2019, sem embargos ou sobreposição com Unidades de Conservação."
             )
         else:
             descricao_impedimento = (
-                "Nenhum embargo ambiental do IBAMA ou desmatamento PRODES a partir de 2004 "
-                "foi localizado sobre o perímetro analisado."
+                "Nenhum embargo do IBAMA, supressão PRODES (≥ 2004) ou sobreposição com Unidade de Conservação "
+                "foi localizado sobre o perímetro do imóvel."
             )
 
     return {
@@ -254,7 +315,6 @@ async def consultar_car(cod_car: str):
                 "classificacao_porte": porte,
                 "alinea_resolucao": alinea,
                 "data_inicio_exigencia": vigencia,
-                "criterio_temporal_prodes": "Supressões a partir de 2004",
                 "supressao_pos_2019_detectada": tem_desmat_pos_2019,
                 "area_supressao_pos_2019_ha": area_pos_2019,
                 "anos_pos_2019": sorted(list(anos_pos_2019)),
@@ -262,7 +322,7 @@ async def consultar_car(cod_car: str):
                 "anos_pre_2019": sorted(list(anos_pre_2019))
             },
             "parecer_normativo": {
-                "bloqueio_credito": tem_embargo or tem_desmat_pos_2019,
+                "bloqueio_credito": bloqueado,
                 "status_conclusivo": status_geral,
                 "descricao_detalhada": descricao_impedimento
             },
@@ -270,6 +330,13 @@ async def consultar_car(cod_car: str):
                 "bloqueado": tem_embargo,
                 "area_sobreposta_ha": area_ibama,
                 "geometrias": geo_ibama
+            },
+            "unidades_conservacao": {
+                "detectada": tem_uc,
+                "protecao_integral": tem_uc_protecao_integral,
+                "area_total_ha": area_ucs_total,
+                "lista": ucs_detalhes,
+                "features": ucs_features_mapa
             },
             "desmatamento_prodes": {
                 "detectado": area_prodes_total > 0.0,
