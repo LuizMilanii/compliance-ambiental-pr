@@ -74,9 +74,34 @@ def gerar_variacoes_car(entrada: str):
         candidatos.append(f"{limpo_pr[:2]}-{limpo_pr[2:9]}-{limpo_pr[9:]}")
     return list(set(candidatos))
 
+def classificar_esfera_uc(esfera_raw: str, nome_raw: str) -> str:
+    txt = f"{esfera_raw} {nome_raw}".upper()
+    if "ESTADUAL" in txt or "ESTADUAIS" in txt or "IAT" in txt:
+        return "Estadual"
+    if "MUNICIPAL" in txt or "MUNICIPAIS" in txt:
+        return "Municipal"
+    return "Federal"
+
+def classificar_grupo_uc(grupo_raw: str, nome_raw: str) -> tuple[str, bool]:
+    """Normaliza siglas (PI / US) e identifica se é Proteção Integral."""
+    g = str(grupo_raw).strip().upper()
+    n = str(nome_raw).strip().upper()
+    if g == "PI" or "INTEGRAL" in g:
+        return "Proteção Integral (PI)", True
+    if g == "US" or "SUSTENT" in g:
+        return "Uso Sustentável (US)", False
+    if any(k in n for k in ["PARQUE NACIONAL", "PARQUE ESTADUAL", "ESTAÇÃO ECOLÓGICA", "ESTACAO ECOLOGICA", "RESERVA BIOLÓGICA", "RESERVA BIOLOGICA", "REFÚGIO", "REFUGIO", "MONUMENTO NATURAL"]):
+        return "Proteção Integral (PI)", True
+    if any(k in n for k in ["APA ", "ÁREA DE PROTEÇÃO AMBIENTAL", "AREA DE PROTECAO AMBIENTAL", "FLORESTA NACIONAL", "FLORESTA ESTADUAL", "FLONA", "ARIE", "RESERVA EXTRATIVISTA", "RDS", "RPPN"]):
+        return "Uso Sustentável (US)", False
+    return str(grupo_raw).strip() or "Não Especificado", False
+
 @app.get("/")
 def health_check():
-    return {"status": "operacional", "camadas": ["CAR-PR", "PRODES >= 2004", "Unidades de Conservação", "IBAMA"]}
+    return {
+        "status": "operacional",
+        "camadas": ["CAR-PR", "PRODES >= 2004", "UCs Federais (28)", "UCs Estaduais (74)", "IBAMA"]
+    }
 
 @app.get("/consultar/{cod_car:path}")
 async def consultar_car(cod_car: str):
@@ -174,7 +199,7 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-    # 4. Consulta Unidades de Conservação Parquet Otimizada por BBOX numérico
+    # 4. Consulta Unidades de Conservação (Federais e Estaduais)
     query_ucs = f"""
         SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_GeomFromWKB(geom))
         FROM read_parquet('{URL_UCS_PARQUET}')
@@ -183,8 +208,10 @@ async def consultar_car(cod_car: str):
     """
 
     ucs_features_mapa = []
-    ucs_detalhes = []
-    ucs_geoms_total = []
+    ucs_federais = []
+    ucs_estaduais = []
+    ucs_geoms_fed = []
+    ucs_geoms_est = []
     tem_uc_protecao_integral = False
 
     try:
@@ -200,25 +227,34 @@ async def consultar_car(cod_car: str):
                     if inter_u and not inter_u.is_empty:
                         area_uc_ha = calcular_area_ha(inter_u)
                         if area_uc_ha > 0.0001:
-                            ucs_geoms_total.append(inter_u)
-                            eh_pi = "INTEGRAL" in str(grupo_uc).upper() or str(grupo_uc).upper() == "PI"
+                            nome_limpo = str(nome_uc).strip()
+                            esfera_norm = classificar_esfera_uc(str(esfera_uc), nome_limpo)
+                            grupo_label, eh_pi = classificar_grupo_uc(str(grupo_uc), nome_limpo)
                             if eh_pi:
                                 tem_uc_protecao_integral = True
 
-                            ucs_detalhes.append({
-                                "nome": nome_uc,
-                                "grupo": grupo_uc,
-                                "esfera": esfera_uc,
+                            item_uc = {
+                                "nome": nome_limpo,
+                                "grupo": grupo_label,
+                                "esfera": esfera_norm,
                                 "area_sobreposta_ha": area_uc_ha,
                                 "protecao_integral": eh_pi
-                            })
+                            }
+
+                            if esfera_norm == "Estadual":
+                                ucs_estaduais.append(item_uc)
+                                ucs_geoms_est.append(inter_u)
+                            else:
+                                ucs_federais.append(item_uc)
+                                ucs_geoms_fed.append(inter_u)
+
                             ucs_features_mapa.append({
                                 "type": "Feature",
                                 "geometry": mapping(inter_u),
                                 "properties": {
-                                    "nome": nome_uc,
-                                    "grupo": grupo_uc,
-                                    "esfera": esfera_uc,
+                                    "nome": nome_limpo,
+                                    "grupo": grupo_label,
+                                    "esfera": esfera_norm,
                                     "area_ha": area_uc_ha,
                                     "protecao_integral": eh_pi
                                 }
@@ -259,24 +295,30 @@ async def consultar_car(cod_car: str):
     area_pos_2019, _ = unificar_geometrias(prodes_pos_2019_geoms)
     area_pre_2019, _ = unificar_geometrias(prodes_pre_2019_geoms)
     area_prodes_total, _ = unificar_geometrias(prodes_pos_2019_geoms + prodes_pre_2019_geoms)
-    area_ucs_total, _ = unificar_geometrias(ucs_geoms_total)
+    area_ucs_fed, _ = unificar_geometrias(ucs_geoms_fed)
+    area_ucs_est, _ = unificar_geometrias(ucs_geoms_est)
 
     # 7. Parecer Normativo Consolidado (MCR 2-9)
     tem_embargo = area_ibama > 0.0
     tem_desmat_pos_2019 = area_pos_2019 > 0.0
-    tem_uc = area_ucs_total > 0.0
+    tem_uc_fed = len(ucs_federais) > 0
+    tem_uc_est = len(ucs_estaduais) > 0
+    tem_qualquer_uc = tem_uc_fed or tem_uc_est
 
     bloqueado = tem_embargo or tem_desmat_pos_2019 or tem_uc_protecao_integral
     motivos = []
 
     if tem_embargo:
         motivos.append(f"Embargo Federal IBAMA vigente ({area_ibama} ha) — vedação imediata pelo MCR 2-9, item 2.")
-    if tem_uc_protecao_integral:
-        nomes_pi = ", ".join([u["nome"] for u in ucs_detalhes if u["protecao_integral"]])
-        motivos.append(f"Sobreposição com Unidade de Conservação de Proteção Integral ({nomes_pi} - {area_ucs_total} ha) — restrição pelo MCR 2-9, item 4.")
-    elif tem_uc:
-        nomes_us = ", ".join([u["nome"] for u in ucs_detalhes])
-        motivos.append(f"Atenção: Imóvel inserido em UC de Uso Sustentável ({nomes_us} - {area_ucs_total} ha). Exige observância ao Plano de Manejo (MCR 2-9, item 4).")
+
+    if tem_uc_fed:
+        desc_fed = "; ".join([f"{u['nome']} ({u['grupo']} - {u['area_sobreposta_ha']} ha)" for u in ucs_federais])
+        motivos.append(f"Unidade de Conservação Federal detectada: {desc_fed} (MCR 2-9, item 4).")
+
+    if tem_uc_est:
+        desc_est = "; ".join([f"{u['nome']} ({u['grupo']} - {u['area_sobreposta_ha']} ha)" for u in ucs_estaduais])
+        motivos.append(f"Unidade de Conservação Estadual detectada: {desc_est} (MCR 2-9, item 4).")
+
     if tem_desmat_pos_2019:
         motivos.append(
             f"Supressão PRODES pós-31/07/2019 ({area_pos_2019} ha, anos: {sorted(list(anos_pos_2019))}). "
@@ -286,19 +328,19 @@ async def consultar_car(cod_car: str):
     if bloqueado:
         status_geral = "IMPEDIMENTO / RESTRIÇÃO SOCIOAMBIENTAL (MCR 2-9)"
         descricao_impedimento = " ".join(motivos)
-    elif tem_uc:
+    elif tem_qualquer_uc:
         status_geral = "CONFORME COM RESSALVA — UC DE USO SUSTENTÁVEL (MCR 2-9)"
-        descricao_impedimento = " ".join(motivos)
+        descricao_impedimento = " ".join(motivos) + " Exige observância às regras do Plano de Manejo da unidade."
     else:
         status_geral = "IMÓVEL CONFORME (MCR 2-9)"
         if area_pre_2019 > 0.0:
             descricao_impedimento = (
                 f"Imóvel apto para crédito rural. O desmatamento mapeado ({area_pre_2019} ha, anos: {sorted(list(anos_pre_2019))}) "
-                "ocorreu entre 2004 e 31/07/2019, sem embargos ou sobreposição com Unidades de Conservação."
+                "ocorreu entre 2004 e 31/07/2019, sem embargos ou sobreposição com Unidades de Conservação Federais ou Estaduais."
             )
         else:
             descricao_impedimento = (
-                "Nenhum embargo do IBAMA, supressão PRODES (≥ 2004) ou sobreposição com Unidade de Conservação "
+                "Nenhum embargo do IBAMA, supressão PRODES (≥ 2004) ou sobreposição com Unidade de Conservação Federal ou Estadual "
                 "foi localizado sobre o perímetro do imóvel."
             )
 
@@ -332,10 +374,18 @@ async def consultar_car(cod_car: str):
                 "geometrias": geo_ibama
             },
             "unidades_conservacao": {
-                "detectada": tem_uc,
+                "detectada": tem_qualquer_uc,
                 "protecao_integral": tem_uc_protecao_integral,
-                "area_total_ha": area_ucs_total,
-                "lista": ucs_detalhes,
+                "federais": {
+                    "detectada": tem_uc_fed,
+                    "area_total_ha": area_ucs_fed,
+                    "lista": ucs_federais
+                },
+                "estaduais": {
+                    "detectada": tem_uc_est,
+                    "area_total_ha": area_ucs_est,
+                    "lista": ucs_estaduais
+                },
                 "features": ucs_features_mapa
             },
             "desmatamento_prodes": {
