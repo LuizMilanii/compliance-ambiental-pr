@@ -3,6 +3,7 @@ import json
 import re
 import duckdb
 import httpx
+from shapely.validation import make_valid
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from shapely.geometry import shape, mapping
