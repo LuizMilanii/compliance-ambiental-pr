@@ -3,11 +3,11 @@ import json
 import re
 import duckdb
 import httpx
-from shapely.validation import make_valid
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from shapely.geometry import shape, mapping
 from shapely.ops import transform, unary_union
+from shapely.validation import make_valid
 import pyproj
 
 app = FastAPI(title="Consulta Prodes & UCs - Crédito Direcionado Horizonte (Cresol)")
@@ -20,11 +20,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Conexão DuckDB otimizada para contêineres de 512MB RAM
+# Conexão DuckDB otimizada para contêineres de 512MB RAM (sem cache HTTP obsoleto)
+con = duckdb.connect(database=":memory:")
+con.execute("INSTALL spatial; LOAD spatial;")
+con.execute("INSTALL httpfs; LOAD httpfs;")
 con.execute("SET max_memory = '380MB';")
 con.execute("SET enable_http_metadata_cache = false;")
-con.execute("SET max_memory = '380MB';")
-con.execute("SET enable_http_metadata_cache = true;")
 
 URL_CAR_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/car_pr.parquet"
 URL_PRODES_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/prodes_pr.parquet"
@@ -83,7 +84,6 @@ def classificar_esfera_uc(esfera_raw: str, nome_raw: str) -> str:
     return "Federal"
 
 def classificar_grupo_uc(grupo_raw: str, nome_raw: str) -> tuple[str, bool]:
-    """Normaliza siglas (PI / US) e identifica se é Proteção Integral."""
     g = str(grupo_raw).strip().upper()
     n = str(nome_raw).strip().upper()
     if g == "PI" or "INTEGRAL" in g:
@@ -127,7 +127,7 @@ async def consultar_car(cod_car: str):
         raise HTTPException(status_code=404, detail="CAR não localizado na base do Paraná.")
 
     cod_imovel, municipio, uf, area_ha, geojson_str = res
-    car_geom = shape(json.loads(geojson_str)).buffer(0)
+    car_geom = make_valid(shape(json.loads(geojson_str)))
     minx, miny, maxx, maxy = car_geom.bounds
 
     # 2. Enquadramento MCR 2-9, Item 17
@@ -167,7 +167,7 @@ async def consultar_car(cod_car: str):
             if ano_int is not None and ano_int < 2004:
                 continue
 
-            geom_p = shape(json.loads(geojson_p)).buffer(0)
+            geom_p = make_valid(shape(json.loads(geojson_p)))
             if car_geom.intersects(geom_p):
                 inter = car_geom.intersection(geom_p)
                 if not inter.is_empty:
@@ -274,7 +274,7 @@ async def consultar_car(cod_car: str):
             resp_ibama = await client.get(wfs_ibama_url)
             if resp_ibama.status_code == 200:
                 for feat in resp_ibama.json().get("features", []):
-                    geom_e = shape(feat["geometry"]).buffer(0)
+                    geom_e = make_valid(shape(feat["geometry"]))
                     if car_geom.intersects(geom_e):
                         inter = car_geom.intersection(geom_e)
                         if not inter.is_empty:
