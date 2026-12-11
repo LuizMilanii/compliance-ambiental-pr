@@ -132,7 +132,19 @@
       .badge-alert { color: #b91c1c; font-weight: 700; }
 
       #mapaWrapper { display: none; margin-top: 22px; position: relative; }
-      #map { height: 500px; width: 100%; border-radius: 8px; border: 1.5px solid var(--border-color); }
+      #map { height: 520px; width: 100%; border-radius: 8px; border: 1.5px solid var(--border-color); }
+
+      .map-zoom-controls {
+        position: absolute; top: 12px; left: 12px; z-index: 1000;
+        display: flex; gap: 8px; flex-wrap: wrap;
+      }
+      .btn-map-zoom {
+        background: rgba(255, 255, 255, 0.96); color: var(--cresol-teal);
+        border: 1.5px solid var(--cresol-teal); padding: 7px 12px;
+        border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+      }
+      .btn-map-zoom:hover { background: var(--cresol-teal); color: #ffffff; }
 
       .legenda-mapa {
         position: absolute; bottom: 20px; right: 12px; background: rgba(255, 255, 255, 0.96);
@@ -141,9 +153,9 @@
       }
 
       .box-legenda { width: 13px; height: 13px; display: inline-block; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
-      .box-car { border: 2px solid #004851; background: rgba(0, 72, 81, 0.15); }
-      .box-uc-fed { border: 2px dashed #047857; background: rgba(16, 185, 129, 0.28); }
-      .box-uc-est { border: 2px dashed #4f46e5; background: rgba(99, 102, 241, 0.28); }
+      .box-car { border: 2.5px solid #00e5ff; background: rgba(0, 72, 81, 0.35); }
+      .box-uc-fed { border: 2px dashed #047857; background: rgba(16, 185, 129, 0.25); }
+      .box-uc-est { border: 2px dashed #4f46e5; background: rgba(99, 102, 241, 0.25); }
       .box-embargo { border: 1px solid #780016; background: #dc3545; }
       .box-prodes-pos { border: 1px solid #7f1d1d; background: #dc2626; }
       .box-prodes-pre { border: 1px solid #b35300; background: #f37021; }
@@ -235,12 +247,16 @@
         </div>
 
         <div id="mapaWrapper">
+          <div class="map-zoom-controls no-print" id="zoomControls" style="display:none;">
+            <button type="button" class="btn-map-zoom" onclick="enquadrarUcCompleta()">🗺️ Enquadrar UC Completa</button>
+            <button type="button" class="btn-map-zoom" onclick="focarImovelCar()">🎯 Focar no Imóvel (CAR)</button>
+          </div>
           <div id="map"></div>
           <div class="legenda-mapa">
             <b>Legenda Cartográfica:</b><br>
-            <span class="box-legenda box-car"></span> Perímetro CAR-PR<br>
-            <span class="box-legenda box-uc-fed"></span> UC Federal (ICMBio)<br>
-            <span class="box-legenda box-uc-est"></span> UC Estadual (IAT/PR)<br>
+            <span class="box-legenda box-car"></span> Perímetro CAR-PR (Sobreposto)<br>
+            <span class="box-legenda box-uc-fed"></span> UC Federal Completa (ICMBio)<br>
+            <span class="box-legenda box-uc-est"></span> UC Estadual Completa (IAT/PR)<br>
             <span class="box-legenda box-embargo"></span> Embargo IBAMA<br>
             <span class="box-legenda box-prodes-pos"></span> PRODES Pós-31/07/2019<br>
             <span class="box-legenda box-prodes-pre"></span> PRODES Histórico (2004-2019)
@@ -257,6 +273,20 @@
 
       function formatarListaUcs(lista) {
         return lista.map(u => `<b>${u.nome}</b> [${u.grupo} — ${u.area_sobreposta_ha} ha]`).join("<br>");
+      }
+
+      function enquadrarUcCompleta() {
+        if (!map || !carLayer) return;
+        var bounds = carLayer.getBounds();
+        if (ucLayer && ucLayer.getBounds().isValid()) {
+          bounds.extend(ucLayer.getBounds());
+        }
+        map.fitBounds(bounds, { padding: [25, 25] });
+      }
+
+      function focarImovelCar() {
+        if (!map || !carLayer) return;
+        map.fitBounds(carLayer.getBounds(), { padding: [35, 35] });
       }
 
       async function buscarCAR() {
@@ -377,22 +407,20 @@
         if (embargoLayer) map.removeLayer(embargoLayer);
         if (prodesLayer) map.removeLayer(prodesLayer);
 
-        // 1. Perímetro CAR
-        carLayer = L.geoJSON(geoCar, {
-          style: { color: "#004851", weight: 3, fillOpacity: 0.12 }
-        }).addTo(map);
+        var zoomControls = document.getElementById("zoomControls");
+        zoomControls.style.display = "none";
 
-        // 2. Unidades de Conservação (Verde-Esmeralda para Federal, Índigo para Estadual)
+        // 1. Unidades de Conservação Completas (Camada base abaixo do CAR)
         if (featuresUc && featuresUc.length > 0) {
           ucLayer = L.geoJSON(featuresUc, {
             style: function(feat) {
               var ehEst = feat.properties && feat.properties.esfera === "Estadual";
               return {
                 color: ehEst ? "#4f46e5" : "#047857",
-                weight: 2,
+                weight: 2.5,
                 dashArray: "6, 4",
                 fillColor: ehEst ? "#6366f1" : "#10b981",
-                fillOpacity: 0.32
+                fillOpacity: 0.25
               };
             },
             onEachFeature: function(feat, layer) {
@@ -405,24 +433,36 @@
                   </b><br>
                   <b>Unidade:</b> ${p.nome}<br>
                   <b>Grupo:</b> ${p.grupo}<br>
-                  <b>Sobreposição:</b> ${areaTxt}
+                  <b>Área do Imóvel na UC:</b> ${areaTxt}
                 </div>
               `);
-              layer.bindTooltip(`UC ${p.esfera}: ${p.nome} • ${areaTxt}`, {
+              layer.bindTooltip(`UC ${p.esfera}: ${p.nome} (Sobreposição: ${areaTxt})`, {
                 sticky: true, direction: "top", className: "badge-hover"
               });
             }
           }).addTo(map);
+          zoomControls.style.display = "flex";
         }
 
-        // 3. Embargos IBAMA
+        // 2. Perímetro CAR-PR (Desenhado EM SOBREPOSIÇÃO por cima da UC)
+        carLayer = L.geoJSON(geoCar, {
+          style: {
+            color: "#00e5ff",
+            weight: 3.5,
+            fillColor: "#004851",
+            fillOpacity: 0.35
+          }
+        }).addTo(map);
+        carLayer.bindTooltip("Perímetro do Imóvel (CAR)", { sticky: true, direction: "top", className: "badge-hover" });
+
+        // 3. Embargos IBAMA (Por cima do CAR)
         if (embargos && embargos.length > 0) {
           embargoLayer = L.geoJSON(embargos, {
             style: { color: "#780016", weight: 2, fillColor: "#dc3545", fillOpacity: 0.65 }
           }).addTo(map);
         }
 
-        // 4. PRODES (Hover & Click limpos)
+        // 4. PRODES (Por cima do CAR)
         if (featuresProdes && featuresProdes.length > 0) {
           prodesLayer = L.geoJSON(featuresProdes, {
             style: function(feat) {
@@ -431,7 +471,7 @@
                 color: pos19 ? "#7f1d1d" : "#b35300",
                 weight: 1.5,
                 fillColor: pos19 ? "#dc2626" : "#f37021",
-                fillOpacity: 0.68
+                fillOpacity: 0.72
               };
             },
             onEachFeature: function(feat, layer) {
@@ -455,7 +495,7 @@
 
               layer.on({
                 mouseover: function(e) {
-                  e.target.setStyle({ weight: 3, fillOpacity: 0.88 });
+                  e.target.setStyle({ weight: 3, fillOpacity: 0.9 });
                 },
                 mouseout: function(e) {
                   prodesLayer.resetStyle(e.target);
@@ -465,8 +505,15 @@
           }).addTo(map);
         }
 
-        map.fitBounds(carLayer.getBounds(), { padding: [30, 30] });
-        setTimeout(function() { map.invalidateSize(); }, 350);
+        // Garante ordem visual: UC no fundo -> CAR sobreposto -> PRODES/IBAMA no topo
+        if (ucLayer) ucLayer.bringToBack();
+        if (carLayer) carLayer.bringToFront();
+        if (embargoLayer) embargoLayer.bringToFront();
+        if (prodesLayer) prodesLayer.bringToFront();
+
+        // Enquadra UC completa + CAR
+        enquadrarUcCompleta();
+        setTimeout(function() { map.invalidateSize(); enquadrarUcCompleta(); }, 350);
       }
     </script>
   </body>
