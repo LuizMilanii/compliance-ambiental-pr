@@ -5,6 +5,7 @@ import duckdb
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from shapely import force_2d
 from shapely.geometry import shape, mapping
 from shapely.ops import transform, unary_union
 from shapely.validation import make_valid
@@ -112,7 +113,7 @@ async def consultar_car(cod_car: str):
     # 1. Busca Indexada no CAR
     placeholders = ", ".join(["?"] * len(variacoes))
     query_car = f"""
-        SELECT cod_imovel, municipio, uf, area_ha, ST_AsGeoJSON(ST_Force2D(ST_GeomFromWKB(geom))) as geojson
+        SELECT cod_imovel, municipio, uf, area_ha, ST_AsGeoJSON(ST_GeomFromWKB(geom)) as geojson
         FROM read_parquet('{URL_CAR_PARQUET}')
         WHERE cod_imovel IN ({placeholders})
            OR UPPER(cod_imovel) IN ({placeholders})
@@ -127,7 +128,7 @@ async def consultar_car(cod_car: str):
         raise HTTPException(status_code=404, detail="CAR não localizado na base do Paraná.")
 
     cod_imovel, municipio, uf, area_ha, geojson_str = res
-    car_geom = make_valid(shape(json.loads(geojson_str)))
+    car_geom = make_valid(force_2d(shape(json.loads(geojson_str))))
     minx, miny, maxx, maxy = car_geom.bounds
 
     # 2. Enquadramento MCR 2-9, Item 17
@@ -149,7 +150,7 @@ async def consultar_car(cod_car: str):
 
     # 3. Consulta PRODES Parquet Otimizada por BBOX numérico
     query_prodes = f"""
-        SELECT ano, ST_AsGeoJSON(ST_Force2D(ST_GeomFromWKB(geom)))
+        SELECT ano, ST_AsGeoJSON(ST_GeomFromWKB(geom))
         FROM read_parquet('{URL_PRODES_PARQUET}')
         WHERE xmax >= {minx} AND xmin <= {maxx}
           AND ymax >= {miny} AND ymin <= {maxy};
@@ -167,7 +168,7 @@ async def consultar_car(cod_car: str):
             if ano_int is not None and ano_int < 2004:
                 continue
 
-            geom_p = make_valid(shape(json.loads(geojson_p)))
+            geom_p = make_valid(force_2d(shape(json.loads(geojson_p))))
             if car_geom.intersects(geom_p):
                 inter = car_geom.intersection(geom_p)
                 if not inter.is_empty:
@@ -199,9 +200,9 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-    # 4. Consulta Unidades de Conservação (Federais e Estaduais com ST_Force2D)
+    # 4. Consulta Unidades de Conservação (Federais e Estaduais com force_2d)
     query_ucs = f"""
-        SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_Force2D(ST_GeomFromWKB(geom)))
+        SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_GeomFromWKB(geom))
         FROM read_parquet('{URL_UCS_PARQUET}')
         WHERE xmax >= {minx} AND xmin <= {maxx}
           AND ymax >= {miny} AND ymin <= {maxy};
@@ -222,7 +223,7 @@ async def consultar_car(cod_car: str):
     for nome_uc, grupo_uc, esfera_uc, geojson_uc in rows_ucs:
         if not geojson_uc:
             continue
-        geom_u = make_valid(shape(json.loads(geojson_uc)))
+        geom_u = make_valid(force_2d(shape(json.loads(geojson_uc))))
         if car_geom.intersects(geom_u):
             inter_u = car_geom.intersection(geom_u)
             if not inter_u.is_empty:
@@ -278,7 +279,7 @@ async def consultar_car(cod_car: str):
             resp_ibama = await client.get(wfs_ibama_url)
             if resp_ibama.status_code == 200:
                 for feat in resp_ibama.json().get("features", []):
-                    geom_e = make_valid(shape(feat["geometry"]))
+                    geom_e = make_valid(force_2d(shape(feat["geometry"])))
                     if car_geom.intersects(geom_e):
                         inter = car_geom.intersection(geom_e)
                         if not inter.is_empty:
