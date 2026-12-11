@@ -26,6 +26,9 @@
       --conforme-bg: #e7f6ed;
       --conforme-borda: #2e9e5b;
       --conforme-texto: #136c38;
+      --ressalva-bg: #fef9c3;
+      --ressalva-borda: #ca8a04;
+      --ressalva-texto: #854d0e;
       --inconforme-bg: #fdecec;
       --inconforme-borda: #dc2626;
       --inconforme-texto: #991b1b;
@@ -48,7 +51,7 @@
       overflow-x: hidden;
     }
 
-    /* Layout de Borda a Borda (100% da largura da tela) */
+    /* Enquadramento de Borda a Borda (100% da tela) */
     .container {
       width: 100%;
       max-width: 100%;
@@ -151,7 +154,7 @@
       font-size: 15px;
       font-weight: 700;
       cursor: pointer;
-      transition: background-color 0.2s, transform 0.1s;
+      transition: background-color 0.2s;
       white-space: nowrap;
     }
 
@@ -260,6 +263,12 @@
       color: var(--conforme-texto);
     }
 
+    .banner-parecer.ressalva {
+      border-color: var(--ressalva-borda);
+      background: var(--ressalva-bg);
+      color: var(--ressalva-texto);
+    }
+
     .banner-parecer.inconforme {
       border-color: var(--inconforme-borda);
       background: var(--inconforme-bg);
@@ -324,6 +333,10 @@
       font-weight: 800;
       color: var(--conforme-texto);
       margin-bottom: 2px;
+    }
+
+    .camada-card.ressalva .status {
+      color: var(--ressalva-texto);
     }
 
     .camada-card.alerta .status {
@@ -426,9 +439,7 @@
     }
 
     @media (max-width: 1024px) {
-      .grid-dados {
-        grid-template-columns: repeat(2, 1fr);
-      }
+      .grid-dados,
       .grid-camadas {
         grid-template-columns: repeat(2, 1fr);
       }
@@ -650,7 +661,7 @@
   ></script>
 
   <script>
-    // URL da API (usa localhost automaticamente se rodar offline/local)
+    // URL da API (usa localhost automaticamente no futuro executável offline)
     const API_BASE_URL =
       window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost"
         ? "http://127.0.0.1:8000"
@@ -704,18 +715,19 @@
       document.getElementById("statusMsg").style.display = "none";
     }
 
-    function preencherCardCamada(cardId, statusId, detalheId, conforme, textoDetalhe) {
+    function preencherCardCamada(cardId, statusId, detalheId, estado, textoStatus, textoDetalhe) {
       const card = document.getElementById(cardId);
       const statusEl = document.getElementById(statusId);
       const detalheEl = document.getElementById(detalheId);
 
-      if (conforme) {
-        card.classList.remove("alerta");
-        statusEl.textContent = "CONFORME";
-      } else {
+      card.classList.remove("alerta", "ressalva");
+      if (estado === "alerta") {
         card.classList.add("alerta");
-        statusEl.textContent = "NÃO CONFORME / IMPEDIMENTO";
+      } else if (estado === "ressalva") {
+        card.classList.add("ressalva");
       }
+
+      statusEl.textContent = textoStatus;
       detalheEl.textContent = textoDetalhe;
     }
 
@@ -740,11 +752,14 @@
 
       try {
         const resp = await fetch(`${API_BASE_URL}/consultar/${encodeURIComponent(codigo)}`);
-        const dados = await resp.json();
+        const payload = await resp.json();
 
         if (!resp.ok) {
-          throw new Error(dados.detail || "Não foi possível obter os dados do imóvel.");
+          throw new Error(payload.detail || "Não foi possível obter os dados do imóvel.");
         }
+
+        // O backend retorna { "status": "sucesso", "dados": { ... } }
+        const dados = payload.dados || payload;
 
         ocultarStatus();
         renderizarParecer(dados);
@@ -761,121 +776,215 @@
     }
 
     function renderizarParecer(dados) {
-      document.getElementById("resCodigo").textContent = dados.codigo_car || "-";
-      document.getElementById("resData").textContent =
-        dados.data_consulta || new Date().toLocaleDateString("pt-BR");
-      document.getElementById("resMunicipio").textContent = dados.municipio_uf || "-";
-      document.getElementById("resArea").textContent = dados.area_ha
-        ? `${Number(dados.area_ha).toFixed(4)} ha`
-        : "-";
+      // 1. Metadados do Imóvel (chaves exatas do main.py)
+      document.getElementById("resCodigo").textContent = dados.cod_imovel || "-";
+      document.getElementById("resData").textContent = new Date().toLocaleDateString("pt-BR");
+
+      const mun = dados.municipio || "-";
+      const uf = dados.uf || "PR";
+      document.getElementById("resMunicipio").textContent = `${mun} / ${uf}`;
+
+      const areaHa = Number(dados.area_declarada_ha || 0);
+      document.getElementById("resArea").textContent = areaHa > 0 ? `${areaHa.toFixed(4)} ha` : "-";
+
       document.getElementById("resSituacao").textContent = dados.situacao_car || "Ativo / Declarado";
-      document.getElementById("resFonte").textContent =
-        dados.fonte_geometria || "SICAR Federal Online (Tempo Real)";
+      document.getElementById("resFonte").textContent = dados.fonte_car || "SICAR Federal Online (Tempo Real)";
 
-      const isConforme = Boolean(dados.conforme);
+      // 2. Parecer Normativo Consolidado
+      const parecer = dados.parecer_normativo || {};
+      const bloqueado = Boolean(parecer.bloqueio_credito);
+      const statusConclusivo = parecer.status_conclusivo || (bloqueado ? "IMPEDIMENTO SOCIOAMBIENTAL (MCR 2-9)" : "IMÓVEL CONFORME (MCR 2-9)");
+
       const banner = document.getElementById("bannerParecer");
-      if (isConforme) {
-        banner.classList.remove("inconforme");
-        banner.textContent = "IMÓVEL CONFORME (MCR 2-9)";
-      } else {
+      banner.classList.remove("inconforme", "ressalva");
+      if (bloqueado) {
         banner.classList.add("inconforme");
-        banner.textContent = "IMÓVEL COM RESTRIÇÃO SOCIOAMBIENTAL (MCR 2-9)";
+      } else if (statusConclusivo.includes("RESSALVA")) {
+        banner.classList.add("ressalva");
       }
+      banner.textContent = statusConclusivo;
 
+      // 3. Fundamentação Técnica estruturada em tópicos (parecer_normativo.topicos_fundamentacao)
       const listaFund = document.getElementById("listaFundamentacao");
       listaFund.innerHTML = "";
 
-      const topicos = Array.isArray(dados.fundamentacao_topicos) && dados.fundamentacao_topicos.length > 0
-        ? dados.fundamentacao_topicos
-        : isConforme
-        ? [
-            "<strong>Verificação Ambiental:</strong> Nenhum embargo do IBAMA, supressão PRODES (≥ 2004) ou sobreposição com Unidade de Conservação Federal ou Estadual foi localizado.",
-            "<strong>Conclusão Regulatória:</strong> Imóvel apto para contratação de crédito rural sob a ótica socioambiental do MCR 2-9."
-          ]
-        : [
-            `<strong>Restrição Identificada:</strong> ${dados.parecer_texto || "Foram identificadas sobreposições impeditivas nas bases oficiais."}`,
-            "<strong>Conclusão Regulatória:</strong> Operação sujeita a bloqueio ou condicionantes regulatórias conforme MCR 2-9."
-          ];
-
+      const topicos = Array.isArray(parecer.topicos_fundamentacao) ? parecer.topicos_fundamentacao : [];
       topicos.forEach((item) => {
         const li = document.createElement("li");
         li.innerHTML = item;
         listaFund.appendChild(li);
       });
 
-      const cIbama = dados.ibama || {};
-      preencherCardCamada(
-        "cardIbama",
-        "statusIbama",
-        "detalheIbama",
-        cIbama.conforme !== false,
-        cIbama.detalhe || "Nenhum embargo localizado"
-      );
+      // 4. Cards das 4 Camadas Ambientais (chaves exatas do main.py)
+      // 4.1 IBAMA
+      const ibama = dados.embargo_ibama || {};
+      if (ibama.bloqueado) {
+        preencherCardCamada(
+          "cardIbama",
+          "statusIbama",
+          "detalheIbama",
+          "alerta",
+          "NÃO CONFORME",
+          `Embargo vigente em ${ibama.area_sobreposta_ha} ha`
+        );
+      } else {
+        preencherCardCamada(
+          "cardIbama",
+          "statusIbama",
+          "detalheIbama",
+          "conforme",
+          "CONFORME",
+          "Nenhum embargo localizado"
+        );
+      }
 
-      const cProdes = dados.prodes || {};
-      preencherCardCamada(
-        "cardProdes",
-        "statusProdes",
-        "detalheProdes",
-        cProdes.conforme !== false,
-        cProdes.detalhe || "Sem supressão desde 2004"
-      );
+      // 4.2 PRODES INPE
+      const mcr17 = dados.enquadramento_mcr_17 || {};
+      if (mcr17.supressao_pos_2019_detectada) {
+        preencherCardCamada(
+          "cardProdes",
+          "statusProdes",
+          "detalheProdes",
+          "alerta",
+          "NÃO CONFORME",
+          `Supressão pós-2019: ${mcr17.area_supressao_pos_2019_ha} ha`
+        );
+      } else if (Number(mcr17.area_supressao_historica_pre_2019_ha || 0) > 0) {
+        preencherCardCamada(
+          "cardProdes",
+          "statusProdes",
+          "detalheProdes",
+          "conforme",
+          "CONFORME",
+          `Histórico (2004-2019): ${mcr17.area_supressao_historica_pre_2019_ha} ha (sem vedação)`
+        );
+      } else {
+        preencherCardCamada(
+          "cardProdes",
+          "statusProdes",
+          "detalheProdes",
+          "conforme",
+          "CONFORME",
+          "Sem supressão desde 2004"
+        );
+      }
 
-      const cUcFed = dados.uc_federal || {};
-      preencherCardCamada(
-        "cardUcFed",
-        "statusUcFed",
-        "detalheUcFed",
-        cUcFed.conforme !== false,
-        cUcFed.detalhe || "Fora de UC Federal"
-      );
+      // 4.3 Unidades de Conservação Federais
+      const ucsObj = dados.unidades_conservacao || {};
+      const ucsFed = ucsObj.federais || {};
+      if (ucsFed.detectada) {
+        const listaF = ucsFed.lista || [];
+        const temPI = listaF.some((u) => u.protecao_integral);
+        const nomesF = listaF.map((u) => `${u.nome} (${u.area_sobreposta_ha} ha)`).join("; ");
+        preencherCardCamada(
+          "cardUcFed",
+          "statusUcFed",
+          "detalheUcFed",
+          temPI ? "alerta" : "ressalva",
+          temPI ? "NÃO CONFORME (PI)" : "CONFORME COM RESSALVA",
+          nomesF || `Sobreposição de ${ucsFed.area_total_ha} ha`
+        );
+      } else {
+        preencherCardCamada(
+          "cardUcFed",
+          "statusUcFed",
+          "detalheUcFed",
+          "conforme",
+          "CONFORME",
+          "Fora de UC Federal"
+        );
+      }
 
-      const cUcEst = dados.uc_estadual || {};
-      preencherCardCamada(
-        "cardUcEst",
-        "statusUcEst",
-        "detalheUcEst",
-        cUcEst.conforme !== false,
-        cUcEst.detalhe || "Fora de UC Estadual"
-      );
+      // 4.4 Unidades de Conservação Estaduais
+      const ucsEst = ucsObj.estaduais || {};
+      if (ucsEst.detectada) {
+        const listaE = ucsEst.lista || [];
+        const temPI = listaE.some((u) => u.protecao_integral);
+        const nomesE = listaE.map((u) => `${u.nome} (${u.area_sobreposta_ha} ha)`).join("; ");
+        preencherCardCamada(
+          "cardUcEst",
+          "statusUcEst",
+          "detalheUcEst",
+          temPI ? "alerta" : "ressalva",
+          temPI ? "NÃO CONFORME (PI)" : "CONFORME COM RESSALVA",
+          nomesE || `Sobreposição de ${ucsEst.area_total_ha} ha`
+        );
+      } else {
+        preencherCardCamada(
+          "cardUcEst",
+          "statusUcEst",
+          "detalheUcEst",
+          "conforme",
+          "CONFORME",
+          "Fora de UC Estadual"
+        );
+      }
 
+      // 5. Exibir painel ANTES de desenhar o mapa para o Leaflet calcular o zoom corretamente
       document.getElementById("resultadoBox").style.display = "block";
 
       inicializarMapa();
       grupoCamadas.clearLayers();
       layerCar = null;
 
-      if (dados.geojson_ucs_federais) {
-        L.geoJSON(dados.geojson_ucs_federais, {
-          style: { color: "#22c55e", weight: 2, fillColor: "#22c55e", fillOpacity: 0.25 }
-        }).addTo(grupoCamadas);
-      }
-
-      if (dados.geojson_ucs_estaduais) {
-        L.geoJSON(dados.geojson_ucs_estaduais, {
-          style: { color: "#3b82f6", weight: 2, fillColor: "#3b82f6", fillOpacity: 0.25 }
-        }).addTo(grupoCamadas);
-      }
-
-      if (dados.geojson_prodes) {
-        L.geoJSON(dados.geojson_prodes, {
-          style: (feat) => {
-            const ano = feat?.properties?.year || feat?.properties?.ano || 2020;
-            const cor = Number(ano) >= 2019 ? "#ef4444" : "#f97316";
-            return { color: cor, weight: 2, fillColor: cor, fillOpacity: 0.55 };
+      // 5.1 Camada Unidades de Conservação (Federais e Estaduais)
+      if (Array.isArray(ucsObj.features) && ucsObj.features.length > 0) {
+        L.geoJSON(
+          { type: "FeatureCollection", features: ucsObj.features },
+          {
+            style: (feat) => {
+              const isEst = feat?.properties?.esfera === "Estadual";
+              const cor = isEst ? "#3b82f6" : "#22c55e";
+              return { color: cor, weight: 2, fillColor: cor, fillOpacity: 0.25 };
+            },
+            onEachFeature: (feat, layer) => {
+              const p = feat.properties || {};
+              layer.bindPopup(
+                `<strong>UC ${p.esfera || ""}:</strong> ${p.nome || ""}<br>` +
+                `<strong>Grupo:</strong> ${p.grupo || ""}<br>` +
+                `<strong>Plano de Manejo:</strong> ${p.plano_manejo || ""}`
+              );
+            }
           }
-        }).addTo(grupoCamadas);
+        ).addTo(grupoCamadas);
       }
 
-      if (dados.geojson_ibama) {
-        L.geoJSON(dados.geojson_ibama, {
-          style: { color: "#991b1b", weight: 2, fillColor: "#991b1b", fillOpacity: 0.6 }
-        }).addTo(grupoCamadas);
+      // 5.2 Camada PRODES INPE
+      const prodesObj = dados.desmatamento_prodes || {};
+      if (Array.isArray(prodesObj.features) && prodesObj.features.length > 0) {
+        L.geoJSON(
+          { type: "FeatureCollection", features: prodesObj.features },
+          {
+            style: (feat) => {
+              const pos2019 = Boolean(feat?.properties?.pos_2019);
+              const cor = pos2019 ? "#ef4444" : "#f97316";
+              return { color: cor, weight: 2, fillColor: cor, fillOpacity: 0.6 };
+            },
+            onEachFeature: (feat, layer) => {
+              const p = feat.properties || {};
+              layer.bindPopup(
+                `<strong>PRODES INPE (${p.ano || ""})</strong><br>` +
+                `<strong>Área sobreposta:</strong> ${p.area_ha || 0} ha`
+              );
+            }
+          }
+        ).addTo(grupoCamadas);
       }
 
-      const geomCar = dados.geojson_car || dados.geometria || dados.geojson;
-      if (geomCar) {
-        layerCar = L.geoJSON(geomCar, {
+      // 5.3 Camada Embargos IBAMA
+      if (Array.isArray(ibama.geometrias) && ibama.geometrias.length > 0) {
+        ibama.geometrias.forEach((geomIbama) => {
+          L.geoJSON(geomIbama, {
+            style: { color: "#991b1b", weight: 2, fillColor: "#991b1b", fillOpacity: 0.65 }
+          })
+            .bindPopup(`<strong>Embargo IBAMA</strong><br>Área sobreposta: ${ibama.area_sobreposta_ha} ha`)
+            .addTo(grupoCamadas);
+        });
+      }
+
+      // 5.4 Perímetro Principal do CAR (sempre por cima)
+      if (dados.geojson_car) {
+        layerCar = L.geoJSON(dados.geojson_car, {
           style: {
             color: "#00e5ff",
             weight: 3,
@@ -884,9 +993,15 @@
           }
         }).addTo(grupoCamadas);
 
+        layerCar.bindPopup(
+          `<strong>Imóvel CAR:</strong> ${dados.cod_imovel}<br>` +
+          `<strong>Município:</strong> ${mun}/${uf}<br>` +
+          `<strong>Área:</strong> ${areaHa.toFixed(4)} ha`
+        );
         layerCar.bringToFront();
       }
 
+      // 6. Recalcular dimensões da tela visível e aproximar exatamente no perímetro do CAR
       setTimeout(() => {
         map.invalidateSize();
         if (layerCar && layerCar.getBounds().isValid()) {
@@ -894,11 +1009,6 @@
             padding: [45, 45],
             maxZoom: 16,
             animate: true
-          });
-        } else if (grupoCamadas.getBounds().isValid()) {
-          map.fitBounds(grupoCamadas.getBounds(), {
-            padding: [45, 45],
-            maxZoom: 16
           });
         }
       }, 180);
