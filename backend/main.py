@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import json
 import re
 import urllib.parse
+from datetime import datetime, timezone, timedelta
 import duckdb
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -201,7 +203,7 @@ async def consultar_car(cod_car: str):
     # 1. Busca Online no SICAR / GeoPR primeiro
     dados_car = await buscar_car_online(cod_car)
 
-    # 1B. Fallback automático para o Parquet local
+    # 1B. Fallback automático para o Parquet
     if not dados_car:
         placeholders = ", ".join(["?"] * len(variacoes))
         query_car = f"""
@@ -245,7 +247,7 @@ async def consultar_car(cod_car: str):
     geojson_str = dados_car["geojson_str"]
     minx, miny, maxx, maxy = car_geom.bounds
 
-    # 2. Cálculo de Módulos Fiscais (usado internamente na fundamentação do PRODES)
+    # 2. Cálculo de Módulos Fiscais
     mf_ha = obter_modulo_fiscal(municipio)
     qtd_mf = round(area_ha / mf_ha, 2)
 
@@ -403,17 +405,19 @@ async def consultar_car(cod_car: str):
                             }
                         })
 
-    # 5. Consulta IBAMA (Embargos)
+    # 5. Consulta IBAMA (Embargos) com controle explícito de disponibilidade
     wfs_ibama_url = (
         "https://geoserver.ibama.gov.br/geoserver/wfs?"
         "service=WFS&version=1.0.0&request=GetFeature&typeName=ibama:embargos&"
         f"outputFormat=application/json&srsName=EPSG:4326&bbox={minx},{miny},{maxx},{maxy}"
     )
     ibama_intersect_geoms = []
+    ibama_online = False
     async with httpx.AsyncClient(verify=False, timeout=15.0, follow_redirects=True) as client:
         try:
             resp_ibama = await client.get(wfs_ibama_url)
-            if resp_ibama.status_code == 200:
+            if resp_ibama.status_code == 200 and "features" in resp_ibama.text:
+                ibama_online = True
                 for feat in resp_ibama.json().get("features", []):
                     geom_e = make_valid(force_2d(shape(feat["geometry"])))
                     if car_geom.intersects(geom_e):
@@ -421,7 +425,7 @@ async def consultar_car(cod_car: str):
                         if not inter.is_empty:
                             ibama_intersect_geoms.append(inter)
         except Exception:
-            pass
+            ibama_online = False
 
     # 6. Consolidação de Áreas
     def unificar_geometrias(geoms):
@@ -455,6 +459,8 @@ async def consultar_car(cod_car: str):
 
     if tem_embargo:
         topicos.append(f"<b>Embargo Federal (IBAMA):</b> Vigente sobre <b>{area_ibama} ha</b> — vedação imediata pelo MCR 2-9, item 2.")
+    elif not ibama_online:
+        topicos.append("<b>Embargos Federais (IBAMA):</b> Servidor WFS do IBAMA temporariamente instável — recomenda-se conferência complementar no portal público do IBAMA.")
 
     for u in ucs_federais:
         topicos.append(
@@ -482,9 +488,10 @@ async def consultar_car(cod_car: str):
     if bloqueado:
         status_geral = "IMPEDIMENTO / RESTRIÇÃO SOCIOAMBIENTAL (MCR 2-9)"
         topicos.append("<b>Conclusão Regulatória:</b> Operação enquadrada em hipótese de vedação/impedimento socioambiental nos termos do MCR 2-9.")
-    elif tem_qualquer_uc:
-        status_geral = "CONFORME COM RESSALVA — UC DE USO SUSTENTÁVEL (MCR 2-9)"
-        topicos.append("<b>Condicionante Operacional:</b> Imóvel apto mediante observância ao zoneamento e às regras do Plano de Manejo da unidade (CNUC/MMA).")
+    elif tem_qualquer_uc or not ibama_online:
+        status_geral = "CONFORME COM RESSALVA — VERIFICAÇÃO COMPLEMENTAR (MCR 2-9)" if not tem_qualquer_uc else "CONFORME COM RESSALVA — UC DE USO SUSTENTÁVEL (MCR 2-9)"
+        if tem_qualquer_uc:
+            topicos.append("<b>Condicionante Operacional:</b> Imóvel apto mediante observância ao zoneamento e às regras do Plano de Manejo da unidade (CNUC/MMA).")
     else:
         status_geral = "IMÓVEL CONFORME (MCR 2-9)"
         if not topicos:
@@ -492,6 +499,13 @@ async def consultar_car(cod_car: str):
         topicos.append("<b>Conclusão Regulatória:</b> Imóvel apto para contratação de crédito rural sob a ótica socioambiental do MCR 2-9.")
 
     descricao_impedimento = " ".join([re.sub(r"<[^>]+>", "", t) for t in topicos])
+
+    # 8. Carimbo Temporal (Brasília UTC-3) e Hash de Autenticidade para Auditoria
+    tz_br = timezone(timedelta(hours=-3))
+    agora_br = datetime.now(tz_br)
+    timestamp_str = agora_br.strftime("%d/%m/%Y às %H:%M:%S (BRT)")
+    assinatura_raw = f"{cod_imovel}|{area_ha}|{status_geral}|{agora_br.isoformat()}".encode("utf-8")
+    hash_auditoria = hashlib.sha256(assinatura_raw).hexdigest()[:16].upper()
 
     return {
         "status": "sucesso",
@@ -502,6 +516,10 @@ async def consultar_car(cod_car: str):
             "area_declarada_ha": area_ha,
             "situacao_car": situacao_car,
             "fonte_car": fonte_car,
+            "auditoria": {
+                "timestamp": timestamp_str,
+                "hash_autenticidade": f"CRESOL-{hash_auditoria}"
+            },
             "enquadramento_mcr_17": {
                 "modulo_fiscal_municipio_ha": mf_ha,
                 "qtd_modulos_fiscais": qtd_mf,
@@ -521,6 +539,7 @@ async def consultar_car(cod_car: str):
                 "descricao_detalhada": descricao_impedimento
             },
             "embargo_ibama": {
+                "online": ibama_online,
                 "bloqueado": tem_embargo,
                 "area_sobreposta_ha": area_ibama,
                 "geometrias": geo_ibama
