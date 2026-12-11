@@ -51,7 +51,6 @@
       overflow-x: hidden;
     }
 
-    /* Enquadramento de Borda a Borda (100% da tela) */
     .container {
       width: 100%;
       max-width: 100%;
@@ -167,6 +166,35 @@
       cursor: not-allowed;
     }
 
+    /* Histórico de Consultas Recentes */
+    .historico-bar {
+      display: none;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--texto-secundario);
+    }
+
+    .historico-chip {
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      color: #1e293b;
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .historico-chip:hover {
+      background: #e6f0ee;
+      border-color: var(--cresol-verde);
+      color: var(--cresol-verde);
+    }
+
     /* Alertas de Status / Erro */
     .status-msg {
       display: none;
@@ -243,10 +271,10 @@
     }
 
     .dado-card .valor {
-      font-size: 14px;
+      font-size: 13.5px;
       font-weight: 700;
       color: #0f172a;
-      word-break: break-all;
+      word-break: break-word;
     }
 
     /* Banner Resultado Geral */
@@ -285,11 +313,43 @@
       margin-bottom: 18px;
     }
 
-    .fundamentacao-box h3 {
+    .fundamentacao-topo {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .fundamentacao-topo h3 {
       font-size: 13.5px;
       font-weight: 700;
       color: #0f172a;
-      margin-bottom: 8px;
+    }
+
+    .acoes-fundamentacao {
+      display: flex;
+      gap: 8px;
+    }
+
+    .btn-mini {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      color: #1e293b;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      transition: all 0.15s;
+    }
+
+    .btn-mini:hover {
+      border-color: var(--cresol-verde);
+      color: var(--cresol-verde);
+      background: #f0fdf4;
     }
 
     .fundamentacao-box ul {
@@ -360,7 +420,7 @@
 
     #map {
       width: 100%;
-      height: 520px;
+      height: 530px;
       background: #1e293b;
       z-index: 1;
     }
@@ -418,6 +478,26 @@
       border-radius: 2px;
       display: inline-block;
       flex-shrink: 0;
+    }
+
+    /* Rodapé de Auditoria */
+    .auditoria-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 10px 16px;
+      margin-bottom: 16px;
+      font-size: 12px;
+      color: var(--texto-secundario);
+    }
+
+    .auditoria-footer strong {
+      color: #0f172a;
     }
 
     /* Botão Imprimir / Salvar PDF */
@@ -480,19 +560,22 @@
         grid-template-columns: repeat(2, 1fr);
       }
       #map {
-        height: 380px;
+        height: 360px;
       }
       .search-box,
       .subtitulo,
+      .historico-bar,
+      .acoes-fundamentacao,
       .btn-imprimir,
       .btn-focar-car,
-      .leaflet-control-zoom {
+      .leaflet-control-zoom,
+      .leaflet-control-layers {
         display: none !important;
       }
       #resultadoBox {
         border-top: none;
-        margin-top: 10px;
-        padding-top: 10px;
+        margin-top: 8px;
+        padding-top: 8px;
       }
     }
   </style>
@@ -524,12 +607,18 @@
       <input
         type="text"
         id="inputCar"
-        placeholder="Digite o código do recibo CAR (Ex: PR-4125506-...)"
+        placeholder="Digite o código do recibo CAR (Ex: PR-4102307-F2C8E154E81947DE91DE48FDA98D03C2)"
         autocomplete="off"
       />
       <button type="button" id="btnConsultar" class="btn-consultar" onclick="consultarCar()">
         Gerar Parecer
       </button>
+    </div>
+
+    <!-- Histórico de Consultas Recentes -->
+    <div id="historicoBar" class="historico-bar">
+      <span>Consultas recentes:</span>
+      <div id="historicoLista" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
     </div>
 
     <!-- Mensagem de Carregamento / Erro -->
@@ -550,7 +639,7 @@
           <div class="valor" id="resCodigo">-</div>
         </div>
         <div class="dado-card">
-          <div class="label">Data da Consulta:</div>
+          <div class="label">Data/Hora da Consulta:</div>
           <div class="valor" id="resData">-</div>
         </div>
         <div class="dado-card">
@@ -558,7 +647,7 @@
           <div class="valor" id="resMunicipio">-</div>
         </div>
         <div class="dado-card">
-          <div class="label">Área Declarada:</div>
+          <div class="label">Área Declarada &amp; Porte (MCR):</div>
           <div class="valor" id="resArea">-</div>
         </div>
         <div class="dado-card">
@@ -578,7 +667,24 @@
 
       <!-- Fundamentação Técnica em Tópicos -->
       <div class="fundamentacao-box">
-        <h3>Fundamentação Técnica do Parecer:</h3>
+        <div class="fundamentacao-topo">
+          <h3>Fundamentação Técnica do Parecer:</h3>
+          <div class="acoes-fundamentacao">
+            <a
+              id="btnPortalCnuc"
+              class="btn-mini"
+              href="https://cnuc.mma.gov.br/powerbi"
+              target="_blank"
+              rel="noopener noreferrer"
+              style="display: none;"
+            >
+              🌐 Consultar Plano de Manejo (CNUC/MMA)
+            </a>
+            <button type="button" id="btnCopiarTexto" class="btn-mini" onclick="copiarParecer()">
+              📋 Copiar Texto do Parecer
+            </button>
+          </div>
+        </div>
         <ul id="listaFundamentacao"></ul>
       </div>
 
@@ -646,6 +752,16 @@
         </div>
       </div>
 
+      <!-- Rodapé de Auditoria e Autenticidade -->
+      <div class="auditoria-footer">
+        <div>
+          <strong>Registro de Auditoria:</strong> <span id="resAuditoriaTimestamp">-</span>
+        </div>
+        <div>
+          <strong>Código de Autenticidade:</strong> <span id="resAuditoriaHash">-</span>
+        </div>
+      </div>
+
       <!-- Impressão -->
       <button type="button" class="btn-imprimir" onclick="window.print()">
         🖨️ Imprimir Parecer Técnico / Salvar PDF
@@ -661,34 +777,112 @@
   ></script>
 
   <script>
-    // URL da API (usa localhost automaticamente no futuro executável offline)
+    // URL da API (detecta automaticamente ambiente local/offline vs nuvem)
     const API_BASE_URL =
-      window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost"
+      window.location.hostname === "127.0.0.1" ||
+      window.location.hostname === "localhost" ||
+      window.location.protocol === "file:"
         ? "http://127.0.0.1:8000"
         : "https://api-compliance-pr.onrender.com";
 
     let map = null;
-    let grupoCamadas = null;
+    let controleCamadas = null;
+    let grupoCar = null;
+    let grupoUcs = null;
+    let grupoProdes = null;
+    let grupoIbama = null;
     let layerCar = null;
+    let textoResumoAtual = "";
+
+    // Inicializa histórico salvo no navegador
+    document.addEventListener("DOMContentLoaded", renderizarHistorico);
+
+    function salvarNoHistorico(codigo) {
+      try {
+        let lista = JSON.parse(localStorage.getItem("cresol_car_historico") || "[]");
+        lista = [codigo, ...lista.filter((c) => c !== codigo)].slice(0, 8);
+        localStorage.setItem("cresol_car_historico", JSON.stringify(lista));
+        renderizarHistorico();
+      } catch (e) {}
+    }
+
+    function renderizarHistorico() {
+      try {
+        const lista = JSON.parse(localStorage.getItem("cresol_car_historico") || "[]");
+        const bar = document.getElementById("historicoBar");
+        const container = document.getElementById("historicoLista");
+        if (!lista.length) {
+          bar.style.display = "none";
+          return;
+        }
+        bar.style.display = "flex";
+        container.innerHTML = "";
+        lista.forEach((cod) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "historico-chip";
+          btn.textContent = cod;
+          btn.onclick = () => {
+            document.getElementById("inputCar").value = cod;
+            consultarCar();
+          };
+          container.appendChild(btn);
+        });
+      } catch (e) {}
+    }
+
+    function copiarParecer() {
+      if (!textoResumoAtual) return;
+      navigator.clipboard.writeText(textoResumoAtual).then(() => {
+        const btn = document.getElementById("btnCopiarTexto");
+        const original = btn.textContent;
+        btn.textContent = "✅ Copiado!";
+        setTimeout(() => {
+          btn.textContent = original;
+        }, 2000);
+      });
+    }
 
     function inicializarMapa() {
       if (map) return;
 
+      const sateliteEsri = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { attribution: "Esri • Leaflet", maxZoom: 19 }
+      );
+
+      const mapaOsm = L.tileLayer(
+        "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        { attribution: "OpenStreetMap • Leaflet", maxZoom: 19 }
+      );
+
       map = L.map("map", {
-        zoomControl: false
+        zoomControl: false,
+        layers: [sateliteEsri]
       }).setView([-24.8, -51.5], 7);
 
       L.control.zoom({ position: "topright" }).addTo(map);
 
-      L.tileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-        {
-          attribution: "Esri • Leaflet",
-          maxZoom: 19
-        }
-      ).addTo(map);
+      grupoCar = L.featureGroup().addTo(map);
+      grupoUcs = L.featureGroup().addTo(map);
+      grupoProdes = L.featureGroup().addTo(map);
+      grupoIbama = L.featureGroup().addTo(map);
 
-      grupoCamadas = L.featureGroup().addTo(map);
+      const mapasBase = {
+        "🛰️ Satélite (ESRI)": sateliteEsri,
+        "🗺️ Mapa Cartográfico (OSM)": mapaOsm
+      };
+
+      const camadasTematicas = {
+        "🟦 Perímetro CAR-PR": grupoCar,
+        "🟩 Unidades de Conservação": grupoUcs,
+        "🟧 Supressão PRODES (≥ 2004)": grupoProdes,
+        "🟥 Embargos IBAMA": grupoIbama
+      };
+
+      controleCamadas = L.control
+        .layers(mapasBase, camadasTematicas, { position: "topright", collapsed: true })
+        .addTo(map);
     }
 
     function focarNoPerimetroCar() {
@@ -758,8 +952,8 @@
           throw new Error(payload.detail || "Não foi possível obter os dados do imóvel.");
         }
 
-        // O backend retorna { "status": "sucesso", "dados": { ... } }
         const dados = payload.dados || payload;
+        salvarNoHistorico(dados.cod_imovel || codigo);
 
         ocultarStatus();
         renderizarParecer(dados);
@@ -776,24 +970,34 @@
     }
 
     function renderizarParecer(dados) {
-      // 1. Metadados do Imóvel (chaves exatas do main.py)
+      const aud = dados.auditoria || {};
+      const timestampConsulta = aud.timestamp || new Date().toLocaleString("pt-BR");
+      const hashAuditoria = aud.hash_autenticidade || "CRESOL-LOCAL";
+
       document.getElementById("resCodigo").textContent = dados.cod_imovel || "-";
-      document.getElementById("resData").textContent = new Date().toLocaleDateString("pt-BR");
+      document.getElementById("resData").textContent = timestampConsulta;
 
       const mun = dados.municipio || "-";
       const uf = dados.uf || "PR";
       document.getElementById("resMunicipio").textContent = `${mun} / ${uf}`;
 
       const areaHa = Number(dados.area_declarada_ha || 0);
-      document.getElementById("resArea").textContent = areaHa > 0 ? `${areaHa.toFixed(4)} ha` : "-";
+      const mcr17 = dados.enquadramento_mcr_17 || {};
+      const qtdMf = mcr17.qtd_modulos_fiscais ? ` (${mcr17.qtd_modulos_fiscais} MF)` : "";
+      document.getElementById("resArea").textContent = areaHa > 0 ? `${areaHa.toFixed(4)} ha${qtdMf}` : "-";
 
       document.getElementById("resSituacao").textContent = dados.situacao_car || "Ativo / Declarado";
       document.getElementById("resFonte").textContent = dados.fonte_car || "SICAR Federal Online (Tempo Real)";
 
-      // 2. Parecer Normativo Consolidado
+      document.getElementById("resAuditoriaTimestamp").textContent = timestampConsulta;
+      document.getElementById("resAuditoriaHash").textContent = hashAuditoria;
+
+      // Parecer Normativo Consolidado
       const parecer = dados.parecer_normativo || {};
       const bloqueado = Boolean(parecer.bloqueio_credito);
-      const statusConclusivo = parecer.status_conclusivo || (bloqueado ? "IMPEDIMENTO SOCIOAMBIENTAL (MCR 2-9)" : "IMÓVEL CONFORME (MCR 2-9)");
+      const statusConclusivo =
+        parecer.status_conclusivo ||
+        (bloqueado ? "IMPEDIMENTO SOCIOAMBIENTAL (MCR 2-9)" : "IMÓVEL CONFORME (MCR 2-9)");
 
       const banner = document.getElementById("bannerParecer");
       banner.classList.remove("inconforme", "ressalva");
@@ -804,7 +1008,7 @@
       }
       banner.textContent = statusConclusivo;
 
-      // 3. Fundamentação Técnica estruturada em tópicos (parecer_normativo.topicos_fundamentacao)
+      // Fundamentação Técnica estruturada em tópicos
       const listaFund = document.getElementById("listaFundamentacao");
       listaFund.innerHTML = "";
 
@@ -815,8 +1019,15 @@
         listaFund.appendChild(li);
       });
 
-      // 4. Cards das 4 Camadas Ambientais (chaves exatas do main.py)
-      // 4.1 IBAMA
+      // Prepara texto limpo para o botão Copiar
+      textoResumoAtual =
+        `PARECER SOCIOAMBIENTAL CRESOL (MCR 2-9)\n` +
+        `CAR: ${dados.cod_imovel} | Município: ${mun}/${uf} | Área: ${areaHa.toFixed(4)} ha${qtdMf}\n` +
+        `Resultado: ${statusConclusivo}\n` +
+        `Fundamentação:\n- ${topicos.map((t) => t.replace(/<[^>]+>/g, "")).join("\n- ")}\n` +
+        `Auditoria: ${timestampConsulta} | Código: ${hashAuditoria}`;
+
+      // Cards das 4 Camadas
       const ibama = dados.embargo_ibama || {};
       if (ibama.bloqueado) {
         preencherCardCamada(
@@ -826,6 +1037,15 @@
           "alerta",
           "NÃO CONFORME",
           `Embargo vigente em ${ibama.area_sobreposta_ha} ha`
+        );
+      } else if (ibama.online === false) {
+        preencherCardCamada(
+          "cardIbama",
+          "statusIbama",
+          "detalheIbama",
+          "ressalva",
+          "VERIFICAR MANUALMENTE",
+          "Base WFS IBAMA temporariamente instável"
         );
       } else {
         preencherCardCamada(
@@ -838,8 +1058,6 @@
         );
       }
 
-      // 4.2 PRODES INPE
-      const mcr17 = dados.enquadramento_mcr_17 || {};
       if (mcr17.supressao_pos_2019_detectada) {
         preencherCardCamada(
           "cardProdes",
@@ -869,7 +1087,6 @@
         );
       }
 
-      // 4.3 Unidades de Conservação Federais
       const ucsObj = dados.unidades_conservacao || {};
       const ucsFed = ucsObj.federais || {};
       if (ucsFed.detectada) {
@@ -895,7 +1112,6 @@
         );
       }
 
-      // 4.4 Unidades de Conservação Estaduais
       const ucsEst = ucsObj.estaduais || {};
       if (ucsEst.detectada) {
         const listaE = ucsEst.lista || [];
@@ -920,14 +1136,19 @@
         );
       }
 
-      // 5. Exibir painel ANTES de desenhar o mapa para o Leaflet calcular o zoom corretamente
+      // Exibe botão CNUC apenas se houver sobreposição com UC
+      document.getElementById("btnPortalCnuc").style.display = ucsObj.detectada ? "inline-block" : "none";
+
+      // Exibe painel antes de desenhar o mapa
       document.getElementById("resultadoBox").style.display = "block";
 
       inicializarMapa();
-      grupoCamadas.clearLayers();
+      grupoCar.clearLayers();
+      grupoUcs.clearLayers();
+      grupoProdes.clearLayers();
+      grupoIbama.clearLayers();
       layerCar = null;
 
-      // 5.1 Camada Unidades de Conservação (Federais e Estaduais)
       if (Array.isArray(ucsObj.features) && ucsObj.features.length > 0) {
         L.geoJSON(
           { type: "FeatureCollection", features: ucsObj.features },
@@ -935,7 +1156,7 @@
             style: (feat) => {
               const isEst = feat?.properties?.esfera === "Estadual";
               const cor = isEst ? "#3b82f6" : "#22c55e";
-              return { color: cor, weight: 2, fillColor: cor, fillOpacity: 0.25 };
+              return { color: cor, weight: 2, fillColor: cor, fillOpacity: 0.22 };
             },
             onEachFeature: (feat, layer) => {
               const p = feat.properties || {};
@@ -946,10 +1167,9 @@
               );
             }
           }
-        ).addTo(grupoCamadas);
+        ).addTo(grupoUcs);
       }
 
-      // 5.2 Camada PRODES INPE
       const prodesObj = dados.desmatamento_prodes || {};
       if (Array.isArray(prodesObj.features) && prodesObj.features.length > 0) {
         L.geoJSON(
@@ -968,30 +1188,28 @@
               );
             }
           }
-        ).addTo(grupoCamadas);
+        ).addTo(grupoProdes);
       }
 
-      // 5.3 Camada Embargos IBAMA
       if (Array.isArray(ibama.geometrias) && ibama.geometrias.length > 0) {
         ibama.geometrias.forEach((geomIbama) => {
           L.geoJSON(geomIbama, {
             style: { color: "#991b1b", weight: 2, fillColor: "#991b1b", fillOpacity: 0.65 }
           })
             .bindPopup(`<strong>Embargo IBAMA</strong><br>Área sobreposta: ${ibama.area_sobreposta_ha} ha`)
-            .addTo(grupoCamadas);
+            .addTo(grupoIbama);
         });
       }
 
-      // 5.4 Perímetro Principal do CAR (sempre por cima)
       if (dados.geojson_car) {
         layerCar = L.geoJSON(dados.geojson_car, {
           style: {
             color: "#00e5ff",
             weight: 3,
             fillColor: "#00e5ff",
-            fillOpacity: 0.18
+            fillOpacity: 0.16
           }
-        }).addTo(grupoCamadas);
+        }).addTo(grupoCar);
 
         layerCar.bindPopup(
           `<strong>Imóvel CAR:</strong> ${dados.cod_imovel}<br>` +
@@ -1001,7 +1219,6 @@
         layerCar.bringToFront();
       }
 
-      // 6. Recalcular dimensões da tela visível e aproximar exatamente no perímetro do CAR
       setTimeout(() => {
         map.invalidateSize();
         if (layerCar && layerCar.getBounds().isValid()) {
