@@ -52,7 +52,8 @@ TABELA_MF_PR = {
     "LONDRINA": 18.0, "MARINGA": 18.0, "CASCAVEL": 18.0, "TOLEDO": 18.0,
     "FOZ DO IGUACU": 16.0, "UMUARAMA": 20.0, "PARANAVAI": 20.0,
     "CAMPO MOURAO": 18.0, "PATO BRANCO": 18.0, "FRANCISCO BELTRAO": 18.0,
-    "UNIAO DA VITORIA": 18.0
+    "UNIAO DA VITORIA": 18.0, "CAMPO LARGO": 18.0, "ARAUCARIA": 18.0,
+    "BALSA NOVA": 18.0, "LAPA": 18.0, "PALMEIRA": 20.0
 }
 MF_PADRAO_PR = 18.0
 
@@ -101,7 +102,7 @@ def classificar_grupo_uc(grupo_raw: str, nome_raw: str) -> tuple[str, bool]:
 def health_check():
     return {
         "status": "operacional",
-        "camadas": ["CAR-PR", "PRODES >= 2004", "UCs Federais (28)", "UCs Estaduais (74)", "IBAMA"]
+        "camadas": ["CAR-PR", "PRODES >= 2004", "UCs Federais (28)", "UCs Estaduais (74)", "CNUC/MMA", "IBAMA"]
     }
 
 @app.get("/consultar/{cod_car:path}")
@@ -200,13 +201,27 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-    # 4. Consulta Unidades de Conservação (Retorna geometria COMPLETA da UC para o mapa)
-    query_ucs = f"""
-        SELECT nome_uc, grupo_uc, esfera_uc, geom
-        FROM read_parquet('{URL_UCS_PARQUET}')
-        WHERE xmax >= {minx} AND xmin <= {maxx}
-          AND ymax >= {miny} AND ymin <= {maxy};
-    """
+    # 4. Consulta Unidades de Conservação + Plano de Manejo (CNUC/MMA)
+    # Verifica dinamicamente se a coluna plano_manejo já existe no Parquet
+    cols_uc = [
+        r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{URL_UCS_PARQUET}')").fetchall()
+    ]
+    tem_col_pm = "plano_manejo" in cols_uc
+
+    if tem_col_pm:
+        query_ucs = f"""
+            SELECT nome_uc, grupo_uc, esfera_uc, plano_manejo, geom
+            FROM read_parquet('{URL_UCS_PARQUET}')
+            WHERE xmax >= {minx} AND xmin <= {maxx}
+              AND ymax >= {miny} AND ymin <= {maxy};
+        """
+    else:
+        query_ucs = f"""
+            SELECT nome_uc, grupo_uc, esfera_uc, 'Consultar CNUC' as plano_manejo, geom
+            FROM read_parquet('{URL_UCS_PARQUET}')
+            WHERE xmax >= {minx} AND xmin <= {maxx}
+              AND ymax >= {miny} AND ymin <= {maxy};
+        """
 
     ucs_features_mapa = []
     ucs_federais = []
@@ -220,7 +235,7 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erro ao ler base de UCs: {str(e)}")
 
-    for nome_uc, grupo_uc, esfera_uc, geom_wkb in rows_ucs:
+    for nome_uc, grupo_uc, esfera_uc, plano_manejo, geom_wkb in rows_ucs:
         if not geom_wkb:
             continue
         geom_u = make_valid(force_2d(from_wkb(bytes(geom_wkb))))
@@ -237,6 +252,8 @@ async def consultar_car(cod_car: str):
                         nome_limpo = str(nome_uc).strip()
                         esfera_norm = classificar_esfera_uc(str(esfera_uc), nome_limpo)
                         grupo_label, eh_pi = classificar_grupo_uc(str(grupo_uc), nome_limpo)
+                        pm_status = str(plano_manejo).strip() if plano_manejo else "Consultar CNUC"
+
                         if eh_pi:
                             tem_uc_protecao_integral = True
 
@@ -245,7 +262,9 @@ async def consultar_car(cod_car: str):
                             "grupo": grupo_label,
                             "esfera": esfera_norm,
                             "area_sobreposta_ha": area_uc_ha,
-                            "protecao_integral": eh_pi
+                            "protecao_integral": eh_pi,
+                            "plano_manejo": pm_status,
+                            "url_cnuc": "https://cnuc.mma.gov.br/powerbi"
                         }
 
                         if esfera_norm == "Estadual":
@@ -255,7 +274,6 @@ async def consultar_car(cod_car: str):
                             ucs_federais.append(item_uc)
                             ucs_geoms_fed.append(inter_u)
 
-                        # Simplificação leve apenas para renderização fluida do contorno completo da UC
                         geom_u_mapa = geom_u.simplify(0.0004, preserve_topology=True)
                         if geom_u_mapa.is_empty:
                             geom_u_mapa = geom_u
@@ -268,7 +286,8 @@ async def consultar_car(cod_car: str):
                                 "grupo": grupo_label,
                                 "esfera": esfera_norm,
                                 "area_ha": area_uc_ha,
-                                "protecao_integral": eh_pi
+                                "protecao_integral": eh_pi,
+                                "plano_manejo": pm_status
                             }
                         })
 
@@ -322,11 +341,17 @@ async def consultar_car(cod_car: str):
         motivos.append(f"Embargo Federal IBAMA vigente ({area_ibama} ha) — vedação imediata pelo MCR 2-9, item 2.")
 
     if tem_uc_fed:
-        desc_fed = "; ".join([f"{u['nome']} ({u['grupo']} - {u['area_sobreposta_ha']} ha)" for u in ucs_federais])
+        desc_fed = "; ".join([
+            f"{u['nome']} ({u['grupo']} | Plano de Manejo CNUC: {u['plano_manejo']} | Sobreposição: {u['area_sobreposta_ha']} ha)"
+            for u in ucs_federais
+        ])
         motivos.append(f"Unidade de Conservação Federal detectada: {desc_fed} (MCR 2-9, item 4).")
 
     if tem_uc_est:
-        desc_est = "; ".join([f"{u['nome']} ({u['grupo']} - {u['area_sobreposta_ha']} ha)" for u in ucs_estaduais])
+        desc_est = "; ".join([
+            f"{u['nome']} ({u['grupo']} | Plano de Manejo CNUC: {u['plano_manejo']} | Sobreposição: {u['area_sobreposta_ha']} ha)"
+            for u in ucs_estaduais
+        ])
         motivos.append(f"Unidade de Conservação Estadual detectada: {desc_est} (MCR 2-9, item 4).")
 
     if tem_desmat_pos_2019:
@@ -340,7 +365,7 @@ async def consultar_car(cod_car: str):
         descricao_impedimento = " ".join(motivos)
     elif tem_qualquer_uc:
         status_geral = "CONFORME COM RESSALVA — UC DE USO SUSTENTÁVEL (MCR 2-9)"
-        descricao_impedimento = " ".join(motivos) + " Exige observância às regras do Plano de Manejo da unidade."
+        descricao_impedimento = " ".join(motivos) + " Exige observância ao zoneamento e às regras do Plano de Manejo (CNUC/MMA)."
     else:
         status_geral = "IMÓVEL CONFORME (MCR 2-9)"
         if area_pre_2019 > 0.0:
