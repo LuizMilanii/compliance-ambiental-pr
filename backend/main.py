@@ -5,7 +5,7 @@ import duckdb
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from shapely import force_2d
+from shapely import force_2d, from_wkb
 from shapely.geometry import shape, mapping
 from shapely.ops import transform, unary_union
 from shapely.validation import make_valid
@@ -21,7 +21,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Conexão DuckDB otimizada para contêineres de 512MB RAM (sem cache HTTP obsoleto)
+# Conexão DuckDB otimizada para contêineres de 512MB RAM
 con = duckdb.connect(database=":memory:")
 con.execute("INSTALL spatial; LOAD spatial;")
 con.execute("INSTALL httpfs; LOAD httpfs;")
@@ -200,9 +200,9 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-    # 4. Consulta Unidades de Conservação (Federais e Estaduais com force_2d)
+    # 4. Consulta Unidades de Conservação (Suporte nativo WKB 3D / tipo 1003 via Shapely)
     query_ucs = f"""
-        SELECT nome_uc, grupo_uc, esfera_uc, ST_AsGeoJSON(ST_GeomFromWKB(geom))
+        SELECT nome_uc, grupo_uc, esfera_uc, geom
         FROM read_parquet('{URL_UCS_PARQUET}')
         WHERE xmax >= {minx} AND xmin <= {maxx}
           AND ymax >= {miny} AND ymin <= {maxy};
@@ -220,10 +220,10 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Erro ao ler base de UCs: {str(e)}")
 
-    for nome_uc, grupo_uc, esfera_uc, geojson_uc in rows_ucs:
-        if not geojson_uc:
+    for nome_uc, grupo_uc, esfera_uc, geom_wkb in rows_ucs:
+        if not geom_wkb:
             continue
-        geom_u = make_valid(force_2d(shape(json.loads(geojson_uc))))
+        geom_u = make_valid(force_2d(from_wkb(bytes(geom_wkb))))
         if car_geom.intersects(geom_u):
             inter_u = car_geom.intersection(geom_u)
             if not inter_u.is_empty:
