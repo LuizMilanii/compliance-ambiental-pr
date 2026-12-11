@@ -200,7 +200,7 @@ async def consultar_car(cod_car: str):
     except Exception as e:
         print(f"Aviso PRODES: {str(e)}")
 
-    # 4. Consulta Unidades de Conservação (Suporte nativo WKB 3D / tipo 1003 via Shapely)
+    # 4. Consulta Unidades de Conservação (Retorna geometria COMPLETA da UC para o mapa)
     query_ucs = f"""
         SELECT nome_uc, grupo_uc, esfera_uc, geom
         FROM read_parquet('{URL_UCS_PARQUET}')
@@ -255,9 +255,14 @@ async def consultar_car(cod_car: str):
                             ucs_federais.append(item_uc)
                             ucs_geoms_fed.append(inter_u)
 
+                        # Simplificação leve apenas para renderização fluida do contorno completo da UC
+                        geom_u_mapa = geom_u.simplify(0.0004, preserve_topology=True)
+                        if geom_u_mapa.is_empty:
+                            geom_u_mapa = geom_u
+
                         ucs_features_mapa.append({
                             "type": "Feature",
-                            "geometry": mapping(inter_u),
+                            "geometry": mapping(geom_u_mapa),
                             "properties": {
                                 "nome": nome_limpo,
                                 "grupo": grupo_label,
