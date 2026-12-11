@@ -29,9 +29,9 @@ con.execute("INSTALL httpfs; LOAD httpfs;")
 con.execute("SET max_memory = '380MB';")
 con.execute("SET enable_http_metadata_cache = false;")
 
-URL_CAR_PARQUET = "https://github.com/LuizMilanii/conformidade-ambiental-pr/releases/download/v1.0/car_pr.parquet"
-URL_PRODES_PARQUET = "https://github.com/LuizMilanii/conformidade-ambiental-pr/releases/download/v1.0/prodes_pr.parquet"
-URL_UCS_PARQUET = "https://github.com/LuizMilanii/conformidade-ambiental-pr/releases/download/v1.0/ucs_pr.parquet"
+URL_CAR_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/car_pr.parquet"
+URL_PRODES_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/prodes_pr.parquet"
+URL_UCS_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/ucs_pr.parquet"
 
 # Endpoints Oficiais Online do CAR
 URL_SICAR_WFS = "https://geoserver.car.gov.br/geoserver/sicar/wfs"
