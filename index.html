@@ -108,19 +108,49 @@
       .info-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 18px; font-size: 13.5px; }
       .info-grid div { background: #f8fafc; padding: 12px 14px; border-radius: 6px; border: 1px solid #e2e8f0; border-left: 3px solid var(--cresol-teal); }
 
-      .mcr-box {
-        background: var(--cresol-teal-light); border: 1px solid rgba(0, 72, 81, 0.2);
-        border-radius: 8px; padding: 16px; margin-bottom: 18px; font-size: 13px; color: var(--cresol-teal-dark);
-      }
-
       .status-box { padding: 15px; border-radius: 8px; text-align: center; margin-bottom: 18px; font-weight: 700; font-size: 15px; }
       .status-conforme { background: #dcfce7; color: #14532d; border: 1.5px solid #86efac; }
       .status-ressalva { background: #fef9c3; color: #854d0e; border: 1.5px solid #fde047; }
       .status-bloqueio { background: #fee2e2; color: #7f1d1d; border: 1.5px solid #fca5a5; }
 
+      .uc-destaque-box {
+        display: none;
+        background: #eef2ff;
+        border: 1.5px solid #818cf8;
+        border-left: 5px solid #4f46e5;
+        border-radius: 8px;
+        padding: 14px 16px;
+        margin-bottom: 18px;
+        font-size: 13.5px;
+        color: #1e1b4b;
+      }
+
+      .pill-pm {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 12px;
+        font-size: 11.5px;
+        font-weight: 700;
+        margin-left: 4px;
+      }
+      .pill-pm-sim { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+      .pill-pm-nao { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+      .pill-pm-nd { background: #e2e8f0; color: #334155; border: 1px solid #cbd5e1; }
+
       .box-parecer-tecnico {
-        background: #ffffff; border: 1px solid #f1f5f9; border-left: 4px solid var(--cresol-orange);
-        padding: 14px 16px; margin-bottom: 18px; font-size: 13px; color: #334155; border-radius: 0 8px 8px 0;
+        background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid var(--cresol-orange);
+        padding: 16px 18px; margin-bottom: 18px; font-size: 13.5px; color: #1e293b; border-radius: 0 8px 8px 0;
+      }
+      .lista-fundamentacao {
+        margin: 8px 0 0 0;
+        padding-left: 20px;
+      }
+      .lista-fundamentacao li {
+        margin-bottom: 6px;
+        line-height: 1.55;
+      }
+      .lista-fundamentacao li:last-child {
+        margin-bottom: 0;
       }
 
       .checks-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 18px; font-size: 13px; }
@@ -132,7 +162,7 @@
       .badge-alert { color: #b91c1c; font-weight: 700; }
 
       #mapaWrapper { display: none; margin-top: 22px; position: relative; }
-      #map { height: 520px; width: 100%; border-radius: 8px; border: 1.5px solid var(--border-color); }
+      #map { height: 530px; width: 100%; border-radius: 8px; border: 1.5px solid var(--border-color); }
 
       .map-zoom-controls {
         position: absolute; top: 12px; left: 12px; z-index: 1000;
@@ -153,9 +183,9 @@
       }
 
       .box-legenda { width: 13px; height: 13px; display: inline-block; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
-      .box-car { border: 2.5px solid #00e5ff; background: rgba(0, 72, 81, 0.35); }
-      .box-uc-fed { border: 2px dashed #047857; background: rgba(16, 185, 129, 0.25); }
-      .box-uc-est { border: 2px dashed #4f46e5; background: rgba(99, 102, 241, 0.25); }
+      .box-car { border: 2.5px solid #facc15; outline: 1.5px solid #00282e; background: rgba(250, 204, 21, 0.12); }
+      .box-uc-fed { border: 2px dashed #047857; background: rgba(16, 185, 129, 0.22); }
+      .box-uc-est { border: 2px dashed #4f46e5; background: rgba(99, 102, 241, 0.22); }
       .box-embargo { border: 1px solid #780016; background: #dc3545; }
       .box-prodes-pos { border: 1px solid #7f1d1d; background: #dc2626; }
       .box-prodes-pre { border: 1px solid #b35300; background: #f37021; }
@@ -183,15 +213,15 @@
             <h1>Consulta Prodes & UCs - Crédito Direcionado Horizonte</h1>
           </div>
         </div>
-        <div class="header-badge">PRODES ≥ 2004 • UCs Fed/Est • IBAMA</div>
+        <div class="header-badge">SICAR Online • PRODES ≥ 2004 • UCs & CNUC/MMA • IBAMA</div>
       </div>
 
       <p class="subtitle no-print">
-        Validação territorial automatizada para concessão de crédito rural sustentável e auditoria de conformidade socioambiental.
+        Validação territorial automatizada em tempo real para concessão de crédito rural sustentável e auditoria socioambiental.
       </p>
 
       <div class="input-group no-print">
-        <input type="text" id="carInput" placeholder="Informe o CAR (Ex: PR-4111258-54E7D68EA796458293AD4D60FEB78EAD)" />
+        <input type="text" id="carInput" placeholder="Informe o CAR (Ex: PR-4113205-485DC331C566441A96C993FE50EF3402)" />
         <button onclick="buscarCAR()">Gerar Parecer</button>
       </div>
 
@@ -211,20 +241,17 @@
           <div><b>Data da Consulta:</b><br><span id="outData"></span></div>
           <div><b>Município/UF:</b><br><span id="outMun"></span></div>
           <div><b>Área Declarada:</b><br><span id="outArea"></span></div>
-        </div>
-
-        <div class="mcr-box" id="boxMcr">
-          <b>Enquadramento Normativo (MCR 2-9, Item 17):</b><br>
-          • Módulo Fiscal Municipal: <b id="outMfHa"></b> ha | Dimensão do Imóvel: <b id="outQtdMf"></b> Módulos Fiscais (MF)<br>
-          • Classificação de Porte: <span id="outPorte"></span><br>
-          • Início da Exigência Regulatória: <b id="outVigencia"></b> (<span id="outAlinea"></span>)
+          <div><b>Situação Cadastral (SICAR):</b><br><span id="outSituacaoCar"></span></div>
+          <div><b>Fonte da Geometria:</b><br><span id="outFonteCar"></span></div>
         </div>
 
         <div id="outStatus" class="status-box"></div>
 
+        <div id="boxUcDestaque" class="uc-destaque-box"></div>
+
         <div class="box-parecer-tecnico" id="boxDescricao">
-          <b>Fundamentação Técnica do Parecer:</b><br>
-          <span id="outDescricao"></span>
+          <b style="color: var(--cresol-teal); font-size: 14px;">Fundamentação Técnica do Parecer:</b>
+          <ul id="outTopicos" class="lista-fundamentacao"></ul>
         </div>
 
         <div class="checks-grid">
@@ -254,7 +281,7 @@
           <div id="map"></div>
           <div class="legenda-mapa">
             <b>Legenda Cartográfica:</b><br>
-            <span class="box-legenda box-car"></span> Perímetro CAR-PR (Sobreposto)<br>
+            <span class="box-legenda box-car"></span> Perímetro CAR-PR (Destacado)<br>
             <span class="box-legenda box-uc-fed"></span> UC Federal Completa (ICMBio)<br>
             <span class="box-legenda box-uc-est"></span> UC Estadual Completa (IAT/PR)<br>
             <span class="box-legenda box-embargo"></span> Embargo IBAMA<br>
@@ -269,10 +296,21 @@
 
     <script>
       const API_URL = "https://api-compliance-pr.onrender.com";
-      var map = null, carLayer = null, ucLayer = null, embargoLayer = null, prodesLayer = null;
+      var map = null, carOutlineLayer = null, carLayer = null, ucLayer = null, embargoLayer = null, prodesLayer = null;
+
+      function badgePlanoManejo(pm) {
+        if (!pm) return `<span class="pill-pm pill-pm-nd">Consultar CNUC</span>`;
+        if (pm.toLowerCase() === "sim") return `<span class="pill-pm pill-pm-sim">Plano de Manejo: Sim</span>`;
+        if (pm.toLowerCase().startsWith("n")) return `<span class="pill-pm pill-pm-nao">Plano de Manejo: Não</span>`;
+        return `<span class="pill-pm pill-pm-nd">Plano de Manejo: ${pm}</span>`;
+      }
 
       function formatarListaUcs(lista) {
-        return lista.map(u => `<b>${u.nome}</b> [${u.grupo} — ${u.area_sobreposta_ha} ha]`).join("<br>");
+        return lista.map(u =>
+          `<b>${u.nome}</b><br>` +
+          `• Categoria: ${u.grupo} | Sobreposição: <b>${u.area_sobreposta_ha} ha</b><br>` +
+          `• Situação CNUC/MMA: ${badgePlanoManejo(u.plano_manejo)}`
+        ).join("<br><br>");
       }
 
       function enquadrarUcCompleta() {
@@ -286,7 +324,7 @@
 
       function focarImovelCar() {
         if (!map || !carLayer) return;
-        map.fitBounds(carLayer.getBounds(), { padding: [35, 35] });
+        map.fitBounds(carLayer.getBounds(), { padding: [40, 40] });
       }
 
       async function buscarCAR() {
@@ -303,7 +341,7 @@
         parecerBox.style.display = "none";
         mapaWrapper.style.display = "none";
         load.style.display = "block";
-        load.innerHTML = "⏳ Consultando bases territoriais (CAR-PR, PRODES, UCs Federais/Estaduais e IBAMA)...";
+        load.innerHTML = "⏳ Consultando SICAR Online (Tempo Real), PRODES, UCs CNUC/MMA e IBAMA...";
 
         try {
           const response = await fetch(`${API_URL}/consultar/${encodeURIComponent(cod)}`);
@@ -321,12 +359,8 @@
             document.getElementById("outData").innerText = new Date().toLocaleDateString('pt-BR');
             document.getElementById("outMun").innerText = `${d.municipio} / ${d.uf}`;
             document.getElementById("outArea").innerText = `${d.area_declarada_ha} ha`;
-
-            document.getElementById("outMfHa").innerText = mcr.modulo_fiscal_municipio_ha;
-            document.getElementById("outQtdMf").innerText = mcr.qtd_modulos_fiscais;
-            document.getElementById("outPorte").innerText = mcr.classificacao_porte;
-            document.getElementById("outVigencia").innerText = mcr.data_inicio_exigencia;
-            document.getElementById("outAlinea").innerText = mcr.alinea_resolucao;
+            document.getElementById("outSituacaoCar").innerHTML = `<b>${d.situacao_car || "Ativo"}</b>`;
+            document.getElementById("outFonteCar").innerHTML = `<span style="color:#047857; font-weight:700;">${d.fonte_car || "SICAR Online"}</span>`;
 
             // Status Conclusivo
             const outStatus = document.getElementById("outStatus");
@@ -338,7 +372,37 @@
               outStatus.className = "status-box status-conforme";
             }
             outStatus.innerText = p.status_conclusivo;
-            document.getElementById("outDescricao").innerText = p.descricao_detalhada;
+
+            // Faixa de Destaque da Unidade de Conservação & Plano de Manejo (CNUC/MMA)
+            const boxUcDestaque = document.getElementById("boxUcDestaque");
+            const todasUcs = [
+              ...(uc && uc.federais ? uc.federais.lista : []),
+              ...(uc && uc.estaduais ? uc.estaduais.lista : [])
+            ];
+            if (todasUcs.length > 0) {
+              boxUcDestaque.style.display = "block";
+              boxUcDestaque.innerHTML =
+                `<div style="font-weight:800; color:#312e81; margin-bottom:6px; font-size:14px;">` +
+                `🌿 Sobreposição com Unidade de Conservação Detectada (Consulta CNUC / MMA):</div>` +
+                todasUcs.map(u =>
+                  `<div style="margin-bottom:6px;">` +
+                  `• <b>${u.nome}</b> (Esfera ${u.esfera} — ${u.grupo})<br>` +
+                  `&nbsp;&nbsp;Área Sobreposta: <b>${u.area_sobreposta_ha} ha</b> | ` +
+                  `Possui Plano de Manejo (CNUC): ${badgePlanoManejo(u.plano_manejo)} ` +
+                  `<a href="https://cnuc.mma.gov.br/powerbi" target="_blank" rel="noopener" style="color:#4338ca; font-weight:600; font-size:12px; margin-left:6px;">[Verificar no Painel CNUC ↗]</a>` +
+                  `</div>`
+                ).join("");
+            } else {
+              boxUcDestaque.style.display = "none";
+            }
+
+            // Fundamentação Técnica em Tópicos
+            const ulTopicos = document.getElementById("outTopicos");
+            if (p.topicos_fundamentacao && p.topicos_fundamentacao.length > 0) {
+              ulTopicos.innerHTML = p.topicos_fundamentacao.map(item => `<li>${item}</li>`).join("");
+            } else {
+              ulTopicos.innerHTML = `<li>${p.descricao_detalhada}</li>`;
+            }
 
             // IBAMA
             const ib = d.embargo_ibama;
@@ -402,6 +466,7 @@
           L.tileLayer('https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}').addTo(map);
         }
 
+        if (carOutlineLayer) map.removeLayer(carOutlineLayer);
         if (carLayer) map.removeLayer(carLayer);
         if (ucLayer) map.removeLayer(ucLayer);
         if (embargoLayer) map.removeLayer(embargoLayer);
@@ -420,7 +485,7 @@
                 weight: 2.5,
                 dashArray: "6, 4",
                 fillColor: ehEst ? "#6366f1" : "#10b981",
-                fillOpacity: 0.25
+                fillOpacity: 0.22
               };
             },
             onEachFeature: function(feat, layer) {
@@ -433,10 +498,11 @@
                   </b><br>
                   <b>Unidade:</b> ${p.nome}<br>
                   <b>Grupo:</b> ${p.grupo}<br>
-                  <b>Área do Imóvel na UC:</b> ${areaTxt}
+                  <b>Plano de Manejo (CNUC):</b> ${p.plano_manejo || "Consultar CNUC"}<br>
+                  <b>Sobreposição do Imóvel:</b> ${areaTxt}
                 </div>
               `);
-              layer.bindTooltip(`UC ${p.esfera}: ${p.nome} (Sobreposição: ${areaTxt})`, {
+              layer.bindTooltip(`UC ${p.esfera}: ${p.nome} • Plano de Manejo: ${p.plano_manejo || "N/D"}`, {
                 sticky: true, direction: "top", className: "badge-hover"
               });
             }
@@ -444,25 +510,36 @@
           zoomControls.style.display = "flex";
         }
 
-        // 2. Perímetro CAR-PR (Desenhado EM SOBREPOSIÇÃO por cima da UC)
+        // 2. Perímetro CAR-PR com Duplo Contorno Nítido e Preenchimento Transparente
+        carOutlineLayer = L.geoJSON(geoCar, {
+          style: {
+            color: "#00282e",
+            weight: 6.5,
+            opacity: 0.95,
+            fillOpacity: 0
+          },
+          interactive: false
+        }).addTo(map);
+
         carLayer = L.geoJSON(geoCar, {
           style: {
-            color: "#00e5ff",
-            weight: 3.5,
-            fillColor: "#004851",
-            fillOpacity: 0.35
+            color: "#facc15",
+            weight: 3,
+            opacity: 1,
+            fillColor: "#facc15",
+            fillOpacity: 0.08
           }
         }).addTo(map);
         carLayer.bindTooltip("Perímetro do Imóvel (CAR)", { sticky: true, direction: "top", className: "badge-hover" });
 
-        // 3. Embargos IBAMA (Por cima do CAR)
+        // 3. Embargos IBAMA
         if (embargos && embargos.length > 0) {
           embargoLayer = L.geoJSON(embargos, {
             style: { color: "#780016", weight: 2, fillColor: "#dc3545", fillOpacity: 0.65 }
           }).addTo(map);
         }
 
-        // 4. PRODES (Por cima do CAR)
+        // 4. PRODES
         if (featuresProdes && featuresProdes.length > 0) {
           prodesLayer = L.geoJSON(featuresProdes, {
             style: function(feat) {
@@ -505,13 +582,13 @@
           }).addTo(map);
         }
 
-        // Garante ordem visual: UC no fundo -> CAR sobreposto -> PRODES/IBAMA no topo
+        // Ordem visual: UC no fundo -> Contorno CAR + CAR transparente -> PRODES/IBAMA no topo
         if (ucLayer) ucLayer.bringToBack();
+        if (carOutlineLayer) carOutlineLayer.bringToFront();
         if (carLayer) carLayer.bringToFront();
         if (embargoLayer) embargoLayer.bringToFront();
         if (prodesLayer) prodesLayer.bringToFront();
 
-        // Enquadra UC completa + CAR
         enquadrarUcCompleta();
         setTimeout(function() { map.invalidateSize(); enquadrarUcCompleta(); }, 350);
       }
