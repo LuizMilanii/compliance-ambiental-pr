@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import urllib.parse
 import duckdb
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -31,6 +32,10 @@ con.execute("SET enable_http_metadata_cache = false;")
 URL_CAR_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/car_pr.parquet"
 URL_PRODES_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/prodes_pr.parquet"
 URL_UCS_PARQUET = "https://github.com/LuizMilanii/compliance-ambiental-pr/releases/download/v1.0/ucs_pr.parquet"
+
+# Endpoints Oficiais Online do CAR
+URL_SICAR_WFS = "https://geoserver.car.gov.br/geoserver/sicar/wfs"
+URL_GEOPR_REST = "https://geopr.iat.pr.gov.br/server/rest/services/Hosted/Cadastro_Ambiental_Rural_CAR_Base_Geo/FeatureServer/0/query"
 
 # Projeção UTM 22S para cálculo preciso de áreas no Paraná
 proj_wgs84 = pyproj.CRS("EPSG:4326")
@@ -77,6 +82,87 @@ def gerar_variacoes_car(entrada: str):
         candidatos.append(f"{limpo_pr[:2]}-{limpo_pr[2:9]}-{limpo_pr[9:]}")
     return list(set(candidatos))
 
+def normalizar_car_hifenizado(entrada: str) -> str:
+    limpo = re.sub(r"[^A-Z0-9]", "", entrada.upper())
+    if not limpo.startswith("PR"):
+        limpo = "PR" + limpo
+    if len(limpo) == 41:
+        return f"{limpo[:2]}-{limpo[2:9]}-{limpo[9:]}"
+    return entrada.strip().upper()
+
+def mapear_status_car(raw_status: str) -> str:
+    s = str(raw_status or "").strip().upper()
+    mapa = {
+        "AT": "Ativo (AT)",
+        "PE": "Pendente (PE)",
+        "SU": "Suspenso (SU)",
+        "CA": "Cancelado (CA)"
+    }
+    return mapa.get(s, s if s else "Ativo / Declarado")
+
+async def buscar_car_online(cod_car: str):
+    cod_padrao = normalizar_car_hifenizado(cod_car)
+    headers = {"User-Agent": "Mozilla/5.0 (Compliance-Cresol-PR/2.0)"}
+
+    async with httpx.AsyncClient(verify=False, timeout=12.0, follow_redirects=True, headers=headers) as client:
+        # 1. GeoServer WFS Oficial do SICAR (Tempo Real)
+        cql = urllib.parse.quote(f"cod_imovel='{cod_padrao}'")
+        wfs_url = (
+            f"{URL_SICAR_WFS}?service=WFS&version=1.0.0&request=GetFeature"
+            f"&typeName=sicar:sicar_imoveis_pr&outputFormat=application/json"
+            f"&srsName=EPSG:4326&CQL_FILTER={cql}"
+        )
+        try:
+            resp = await client.get(wfs_url)
+            if resp.status_code == 200 and "features" in resp.text:
+                data = resp.json()
+                feats = data.get("features", [])
+                if feats:
+                    feat = feats[0]
+                    props = feat.get("properties", {})
+                    geom = make_valid(force_2d(shape(feat["geometry"])))
+                    area_val = float(props.get("num_area") or props.get("area_ha") or calcular_area_ha(geom))
+                    return {
+                        "cod_imovel": props.get("cod_imovel") or cod_padrao,
+                        "municipio": props.get("nom_municipio") or props.get("municipio") or "Paraná",
+                        "uf": props.get("cod_estado") or "PR",
+                        "area_ha": round(area_val, 4),
+                        "situacao_car": mapear_status_car(props.get("ind_status") or props.get("situacao")),
+                        "geom": geom,
+                        "geojson_str": json.dumps(mapping(geom)),
+                        "fonte": "SICAR Federal Online (Tempo Real)"
+                    }
+        except Exception as e:
+            print(f"Aviso SICAR WFS: {str(e)}")
+
+        # 2. Portal GeoPR (IAT/PR REST)
+        where_clause = urllib.parse.quote(f"cod_imovel='{cod_padrao}'")
+        geopr_url = f"{URL_GEOPR_REST}?where={where_clause}&outFields=*&outSR=4326&f=geojson"
+        try:
+            resp_pr = await client.get(geopr_url)
+            if resp_pr.status_code == 200 and "features" in resp_pr.text:
+                data_pr = resp_pr.json()
+                feats_pr = data_pr.get("features", [])
+                if feats_pr:
+                    feat = feats_pr[0]
+                    props = feat.get("properties", {})
+                    geom = make_valid(force_2d(shape(feat["geometry"])))
+                    area_val = float(props.get("num_area") or props.get("area_ha") or calcular_area_ha(geom))
+                    return {
+                        "cod_imovel": props.get("cod_imovel") or cod_padrao,
+                        "municipio": props.get("nom_municipio") or props.get("municipio") or "Paraná",
+                        "uf": "PR",
+                        "area_ha": round(area_val, 4),
+                        "situacao_car": mapear_status_car(props.get("ind_status") or props.get("situacao")),
+                        "geom": geom,
+                        "geojson_str": json.dumps(mapping(geom)),
+                        "fonte": "Portal GeoPR / IAT-PR Online"
+                    }
+        except Exception as e:
+            print(f"Aviso GeoPR REST: {str(e)}")
+
+    return None
+
 def classificar_esfera_uc(esfera_raw: str, nome_raw: str) -> str:
     txt = f"{esfera_raw} {nome_raw}".upper()
     if "ESTADUAL" in txt or "ESTADUAIS" in txt or "IAT" in txt:
@@ -102,7 +188,8 @@ def classificar_grupo_uc(grupo_raw: str, nome_raw: str) -> tuple[str, bool]:
 def health_check():
     return {
         "status": "operacional",
-        "camadas": ["CAR-PR", "PRODES >= 2004", "UCs Federais (28)", "UCs Estaduais (74)", "CNUC/MMA", "IBAMA"]
+        "modo_car": "Online (SICAR WFS + GeoPR) com Fallback Parquet",
+        "camadas": ["SICAR Online", "PRODES >= 2004", "UCs Federais (28)", "UCs Estaduais (74)", "CNUC/MMA", "IBAMA"]
     }
 
 @app.get("/consultar/{cod_car:path}")
@@ -111,28 +198,54 @@ async def consultar_car(cod_car: str):
     if not variacoes:
         raise HTTPException(status_code=400, detail="Código de CAR inválido.")
 
-    # 1. Busca Indexada no CAR
-    placeholders = ", ".join(["?"] * len(variacoes))
-    query_car = f"""
-        SELECT cod_imovel, municipio, uf, area_ha, ST_AsGeoJSON(ST_GeomFromWKB(geom)) as geojson
-        FROM read_parquet('{URL_CAR_PARQUET}')
-        WHERE cod_imovel IN ({placeholders})
-           OR UPPER(cod_imovel) IN ({placeholders})
-        LIMIT 1;
-    """
-    try:
-        res = con.execute(query_car, variacoes + [v.upper() for v in variacoes]).fetchone()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Erro ao consultar base do CAR: {str(e)}")
+    # 1. Busca Online no SICAR / GeoPR primeiro
+    dados_car = await buscar_car_online(cod_car)
 
-    if not res:
-        raise HTTPException(status_code=404, detail="CAR não localizado na base do Paraná.")
+    # 1B. Fallback automático para o Parquet local
+    if not dados_car:
+        placeholders = ", ".join(["?"] * len(variacoes))
+        query_car = f"""
+            SELECT cod_imovel, municipio, uf, area_ha, ST_AsGeoJSON(ST_GeomFromWKB(geom)) as geojson
+            FROM read_parquet('{URL_CAR_PARQUET}')
+            WHERE cod_imovel IN ({placeholders})
+               OR UPPER(cod_imovel) IN ({placeholders})
+            LIMIT 1;
+        """
+        try:
+            res = con.execute(query_car, variacoes + [v.upper() for v in variacoes]).fetchone()
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Erro ao consultar base do CAR: {str(e)}")
 
-    cod_imovel, municipio, uf, area_ha, geojson_str = res
-    car_geom = make_valid(force_2d(shape(json.loads(geojson_str))))
+        if not res:
+            raise HTTPException(
+                status_code=404,
+                detail="CAR não localizado no SICAR Online nem na base estadual do Paraná. Verifique a digitação do recibo."
+            )
+
+        cod_imovel, municipio, uf, area_ha, geojson_str = res
+        car_geom = make_valid(force_2d(shape(json.loads(geojson_str))))
+        dados_car = {
+            "cod_imovel": cod_imovel,
+            "municipio": municipio,
+            "uf": uf,
+            "area_ha": area_ha,
+            "situacao_car": "Base Estadual (Contingência)",
+            "geom": car_geom,
+            "geojson_str": geojson_str,
+            "fonte": "Base Estadual Cache (Contingência)"
+        }
+
+    cod_imovel = dados_car["cod_imovel"]
+    municipio = dados_car["municipio"]
+    uf = dados_car["uf"]
+    area_ha = dados_car["area_ha"]
+    situacao_car = dados_car["situacao_car"]
+    fonte_car = dados_car["fonte"]
+    car_geom = dados_car["geom"]
+    geojson_str = dados_car["geojson_str"]
     minx, miny, maxx, maxy = car_geom.bounds
 
-    # 2. Enquadramento MCR 2-9, Item 17
+    # 2. Cálculo de Módulos Fiscais (usado internamente na fundamentação do PRODES)
     mf_ha = obter_modulo_fiscal(municipio)
     qtd_mf = round(area_ha / mf_ha, 2)
 
@@ -202,7 +315,6 @@ async def consultar_car(cod_car: str):
         print(f"Aviso PRODES: {str(e)}")
 
     # 4. Consulta Unidades de Conservação + Plano de Manejo (CNUC/MMA)
-    # Verifica dinamicamente se a coluna plano_manejo já existe no Parquet
     cols_uc = [
         r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{URL_UCS_PARQUET}')").fetchall()
     ]
@@ -327,57 +439,59 @@ async def consultar_car(cod_car: str):
     area_ucs_fed, _ = unificar_geometrias(ucs_geoms_fed)
     area_ucs_est, _ = unificar_geometrias(ucs_geoms_est)
 
-    # 7. Parecer Normativo Consolidado (MCR 2-9)
+    # 7. Parecer Normativo Consolidado em Tópicos (MCR 2-9)
+    car_cancelado_suspenso = any(k in situacao_car.upper() for k in ["CANCELADO", "SUSPENSO"])
     tem_embargo = area_ibama > 0.0
     tem_desmat_pos_2019 = area_pos_2019 > 0.0
     tem_uc_fed = len(ucs_federais) > 0
     tem_uc_est = len(ucs_estaduais) > 0
     tem_qualquer_uc = tem_uc_fed or tem_uc_est
 
-    bloqueado = tem_embargo or tem_desmat_pos_2019 or tem_uc_protecao_integral
-    motivos = []
+    bloqueado = car_cancelado_suspenso or tem_embargo or tem_desmat_pos_2019 or tem_uc_protecao_integral
+    topicos = []
+
+    if car_cancelado_suspenso:
+        topicos.append(f"<b>Situação Cadastral do CAR:</b> Irregular ({situacao_car}) — vedação de crédito rural pelo MCR 2-9, item 1.")
 
     if tem_embargo:
-        motivos.append(f"Embargo Federal IBAMA vigente ({area_ibama} ha) — vedação imediata pelo MCR 2-9, item 2.")
+        topicos.append(f"<b>Embargo Federal (IBAMA):</b> Vigente sobre <b>{area_ibama} ha</b> — vedação imediata pelo MCR 2-9, item 2.")
 
-    if tem_uc_fed:
-        desc_fed = "; ".join([
-            f"{u['nome']} ({u['grupo']} | Plano de Manejo CNUC: {u['plano_manejo']} | Sobreposição: {u['area_sobreposta_ha']} ha)"
-            for u in ucs_federais
-        ])
-        motivos.append(f"Unidade de Conservação Federal detectada: {desc_fed} (MCR 2-9, item 4).")
+    for u in ucs_federais:
+        topicos.append(
+            f"<b>Unidade de Conservação Federal:</b> {u['nome']} ({u['grupo']}) — "
+            f"Sobreposição de <b>{u['area_sobreposta_ha']} ha</b> | Plano de Manejo (CNUC): <b>{u['plano_manejo']}</b> (MCR 2-9, item 4)."
+        )
 
-    if tem_uc_est:
-        desc_est = "; ".join([
-            f"{u['nome']} ({u['grupo']} | Plano de Manejo CNUC: {u['plano_manejo']} | Sobreposição: {u['area_sobreposta_ha']} ha)"
-            for u in ucs_estaduais
-        ])
-        motivos.append(f"Unidade de Conservação Estadual detectada: {desc_est} (MCR 2-9, item 4).")
+    for u in ucs_estaduais:
+        topicos.append(
+            f"<b>Unidade de Conservação Estadual:</b> {u['nome']} ({u['grupo']}) — "
+            f"Sobreposição de <b>{u['area_sobreposta_ha']} ha</b> | Plano de Manejo (CNUC): <b>{u['plano_manejo']}</b> (MCR 2-9, item 4)."
+        )
 
     if tem_desmat_pos_2019:
-        motivos.append(
-            f"Supressão PRODES pós-31/07/2019 ({area_pos_2019} ha, anos: {sorted(list(anos_pos_2019))}). "
-            f"Imóvel de {qtd_mf} MF ({porte}): impedimento obrigatório a partir de {vigencia} (Res. CMN 5.303 / MCR 2-9, item 17, {alinea})."
+        topicos.append(
+            f"<b>Supressão PRODES Pós-31/07/2019:</b> Detectada em <b>{area_pos_2019} ha</b> (anos: {sorted(list(anos_pos_2019))}) — "
+            f"impedimento obrigatório a partir de <b>{vigencia}</b> para imóvel de {qtd_mf} MF ({alinea}, Res. CMN 5.303 / MCR 2-9, item 17)."
+        )
+    elif area_pre_2019 > 0.0:
+        topicos.append(
+            f"<b>Supressão PRODES Histórica (2004 a 31/07/2019):</b> Mapeada em <b>{area_pre_2019} ha</b> (anos: {sorted(list(anos_pre_2019))}) — "
+            "anterior ao marco regulatório de 31/07/2019, sem caráter impeditivo."
         )
 
     if bloqueado:
         status_geral = "IMPEDIMENTO / RESTRIÇÃO SOCIOAMBIENTAL (MCR 2-9)"
-        descricao_impedimento = " ".join(motivos)
+        topicos.append("<b>Conclusão Regulatória:</b> Operação enquadrada em hipótese de vedação/impedimento socioambiental nos termos do MCR 2-9.")
     elif tem_qualquer_uc:
         status_geral = "CONFORME COM RESSALVA — UC DE USO SUSTENTÁVEL (MCR 2-9)"
-        descricao_impedimento = " ".join(motivos) + " Exige observância ao zoneamento e às regras do Plano de Manejo (CNUC/MMA)."
+        topicos.append("<b>Condicionante Operacional:</b> Imóvel apto mediante observância ao zoneamento e às regras do Plano de Manejo da unidade (CNUC/MMA).")
     else:
         status_geral = "IMÓVEL CONFORME (MCR 2-9)"
-        if area_pre_2019 > 0.0:
-            descricao_impedimento = (
-                f"Imóvel apto para crédito rural. O desmatamento mapeado ({area_pre_2019} ha, anos: {sorted(list(anos_pre_2019))}) "
-                "ocorreu entre 2004 e 31/07/2019, sem embargos ou sobreposição com Unidades de Conservação Federais ou Estaduais."
-            )
-        else:
-            descricao_impedimento = (
-                "Nenhum embargo do IBAMA, supressão PRODES (≥ 2004) ou sobreposição com Unidade de Conservação Federal ou Estadual "
-                "foi localizado sobre o perímetro do imóvel."
-            )
+        if not topicos:
+            topicos.append("<b>Verificação Ambiental:</b> Nenhum embargo do IBAMA, supressão PRODES (≥ 2004) ou sobreposição com Unidade de Conservação Federal ou Estadual foi localizado.")
+        topicos.append("<b>Conclusão Regulatória:</b> Imóvel apto para contratação de crédito rural sob a ótica socioambiental do MCR 2-9.")
+
+    descricao_impedimento = " ".join([re.sub(r"<[^>]+>", "", t) for t in topicos])
 
     return {
         "status": "sucesso",
@@ -386,6 +500,8 @@ async def consultar_car(cod_car: str):
             "municipio": municipio,
             "uf": uf,
             "area_declarada_ha": area_ha,
+            "situacao_car": situacao_car,
+            "fonte_car": fonte_car,
             "enquadramento_mcr_17": {
                 "modulo_fiscal_municipio_ha": mf_ha,
                 "qtd_modulos_fiscais": qtd_mf,
@@ -401,6 +517,7 @@ async def consultar_car(cod_car: str):
             "parecer_normativo": {
                 "bloqueio_credito": bloqueado,
                 "status_conclusivo": status_geral,
+                "topicos_fundamentacao": topicos,
                 "descricao_detalhada": descricao_impedimento
             },
             "embargo_ibama": {
